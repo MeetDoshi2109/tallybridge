@@ -526,7 +526,7 @@ export default function Transactions() {
                   <th className="w-10 px-4 py-3">
                     <input type="checkbox" checked={allSelected} onChange={toggleAll} className="rounded border-slate-300" />
                   </th>
-                  {['Date', 'Type', 'Mode', 'Narration', 'Debit', 'Credit', 'Ledger', 'Status', 'Actions'].map((h) => (
+                  {['Date', 'Type', 'Mode', 'Narration', 'Debit', 'Credit', 'Ledger', 'Bank / Account', 'Status', 'Actions'].map((h) => (
                     <th key={h} className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
                       {h}
                     </th>
@@ -535,10 +535,10 @@ export default function Transactions() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {isLoading && (
-                  <tr><td colSpan={10} className="px-4 py-8 text-center text-slate-400">Loading…</td></tr>
+                  <tr><td colSpan={11} className="px-4 py-8 text-center text-slate-400">Loading…</td></tr>
                 )}
                 {!isLoading && filtered.length === 0 && (
-                  <tr><td colSpan={10} className="px-4 py-8 text-center text-slate-400">No transactions match your filters.</td></tr>
+                  <tr><td colSpan={11} className="px-4 py-8 text-center text-slate-400">No transactions match your filters.</td></tr>
                 )}
                 {filtered.map((t) => {
                   const currentLedger = t.approved_ledger || t.suggested_ledger || ''
@@ -586,6 +586,18 @@ export default function Transactions() {
                             <option key={l.id} value={l.ledger_name}>{l.ledger_name}</option>
                           ))}
                         </select>
+                      </td>
+                      <td className="px-4 py-3 text-slate-600">
+                        {t.bank_name || t.account_number ? (
+                          <div>
+                            <div className="font-medium text-slate-800">{t.bank_name || '—'}</div>
+                            {t.account_number && (
+                              <div className="text-xs text-slate-400">A/c {t.account_number}</div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-slate-300">—</span>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <span className={statusBadge(t.approval_status)}>{t.approval_status}</span>

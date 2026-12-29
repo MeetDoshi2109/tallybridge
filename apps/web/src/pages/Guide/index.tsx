@@ -23,9 +23,9 @@ import { api } from '../../services/api'
 
 const CONNECT_STEPS = [
   {
-    title: 'Create your company in TallyBridge',
+    title: 'Connect — your Tally company imports automatically',
     detail:
-      'Go to Settings → Companies and add your company. Pick the matching Tally version (TallyPrime or Tally.ERP 9). This sets which XML dialect is generated.',
+      'Use the live connection tester below (or Settings → Tally Connection). Enter host 127.0.0.1 and port 9000, then hit Test Connection. On a successful connection the company loaded in Tally is imported into TallyBridge automatically, so you don\'t have to add it by hand. Pick the matching Tally version (TallyPrime or Tally.ERP 9) if you add one manually instead.',
     link: { href: '/settings', label: 'Open Settings' },
   },
   {
@@ -157,6 +157,8 @@ export default function Guide() {
     mutationFn: () => api.post('/tally/connect', { host: tallyHost, port: Number(tallyPort) }),
   })
 
+  const importedCompanies: string[] = connectMutation.data?.data?.data?.imported ?? []
+
   return (
     <div className="mx-auto max-w-4xl space-y-6">
       {/* Header */}
@@ -231,9 +233,16 @@ export default function Guide() {
         </div>
 
         {connectMutation.isSuccess && (
-          <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-700">
-            <CheckCircle2 className="h-4 w-4" />
-            Connected to Tally at {tallyHost}:{tallyPort}
+          <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-700">
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+            <div>
+              <p>Connected to Tally at {tallyHost}:{tallyPort}</p>
+              {importedCompanies.length > 0 && (
+                <p className="mt-0.5 font-normal text-emerald-600">
+                  Imported {importedCompanies.length} company(ies) from Tally: {importedCompanies.join(', ')}
+                </p>
+              )}
+            </div>
           </div>
         )}
         {connectMutation.isError && (
@@ -332,6 +341,8 @@ export default function Guide() {
           <li>• <span className="font-medium text-slate-700">Connection fails:</span> confirm Tally is open, a company is loaded, and the XML/HTTP interface + port (default 9000) are enabled.</li>
           <li>• <span className="font-medium text-slate-700">Engine offline:</span> start it with <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">.\start_web.ps1</code>.</li>
           <li>• <span className="font-medium text-slate-700">No transactions after import:</span> check the file status on Import and reprocess it.</li>
+          <li>• <span className="font-medium text-slate-700">Push fails with &ldquo;Voucher date is missing&rdquo;:</span> this means the voucher date falls outside the company&rsquo;s active period in Tally. Open Tally, press <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">Alt+F2</code> (Change Period) and set it to include your voucher dates, then retry the push. Note: the educational/student edition of Tally only accepts the 1st, 2nd and last day of each month.</li>
+          <li>• <span className="font-medium text-slate-700">Push fails with a missing ledger:</span> re-run the push (missing ledger masters are created automatically) or create the ledger manually in Tally first.</li>
         </ul>
       </div>
     </div>

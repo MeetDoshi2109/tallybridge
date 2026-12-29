@@ -15,8 +15,9 @@ import io
 import json
 import uuid
 from datetime import datetime
+from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update, delete
@@ -37,8 +38,9 @@ def _ok(data):
     return {"success": True, "data": data, "error": None, "request_id": str(uuid.uuid4())}
 
 
-def _tx_dict(t: Transaction) -> dict:
+def _tx_dict(t: Transaction, bank_map: dict | None = None) -> dict:
     parsed = parse_narration(t.narration, debit_paise=t.debit_paise or 0, credit_paise=t.credit_paise or 0)
+    bank = (bank_map or {}).get(t.file_id, {})
     return {
         "transaction_id":    t.id,
         "file_id":           t.file_id,
@@ -57,7 +59,22 @@ def _tx_dict(t: Transaction) -> dict:
         "approved_ledger":   t.approved_ledger,
         "confidence_score":  t.confidence_score,
         "approval_status":   t.approval_status,
+        "bank_name":         bank.get("bank_name"),
+        "account_number":    bank.get("account_number"),
     }
+
+
+async def _bank_info_map(file_ids, db: AsyncSession) -> dict:
+    """Map file_id → {bank_name, account_number} for the given source files."""
+    ids = {fid for fid in file_ids if fid}
+    if not ids:
+        return {}
+    result = await db.execute(
+        select(UploadedFile.id, UploadedFile.bank_name, UploadedFile.account_number).where(
+            UploadedFile.id.in_(ids)
+        )
+    )
+    return {row[0]: {"bank_name": row[1], "account_number": row[2]} for row in result.all()}
 
 
 EXPORT_HEADERS = [
@@ -90,7 +107,8 @@ async def _load_export_rows(company_id: str | None, db: AsyncSession) -> list[di
         stmt = stmt.where(Transaction.file_id.in_(file_ids_subq))
     stmt = stmt.order_by(Transaction.transaction_date.asc())
     rows = (await db.execute(stmt)).scalars().all()
-    return [_tx_dict(t) for t in rows]
+    bank_map = await _bank_info_map((t.file_id for t in rows), db)
+    return [_tx_dict(t, bank_map) for t in rows]
 
 
 @router.get("/transactions")
@@ -111,7 +129,8 @@ async def list_transactions(
     stmt = stmt.order_by(Transaction.transaction_date.desc())
     result = await db.execute(stmt)
     rows = result.scalars().all()
-    return _ok([_tx_dict(t) for t in rows])
+    bank_map = await _bank_info_map((t.file_id for t in rows), db)
+    return _ok([_tx_dict(t, bank_map) for t in rows])
 
 
 @router.get("/transactions/export-csv")
@@ -160,7 +179,7 @@ async def export_transactions_excel(
         return {
             "success": False,
             "data": None,
-            "error": {"code": "EXCEL_UNAVAILABLE", "message": "openpyxl is not installed."},
+            "error": {"code": "EXCEL_UNAVAILABLE", "message": "Excel export isn't available right now because a required component is missing on the server. Please use CSV or JSON export instead."},
             "request_id": str(uuid.uuid4()),
         }
 
@@ -198,12 +217,7 @@ async def export_transactions_pdf(
         from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
         from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
     except ImportError:
-        return {
-            "success": False,
-            "data": None,
-            "error": {"code": "PDF_UNAVAILABLE", "message": "reportlab is not installed."},
-            "request_id": str(uuid.uuid4()),
-        }
+        raise HTTPException(status_code=503, detail="PDF export isn't available right now because a required component is missing on the server. Please use CSV or Excel export instead.")
 
     data = await _load_export_rows(company_id, db)
     buf = io.BytesIO()
@@ -232,7 +246,7 @@ async def export_transactions_pdf(
     table_data = [[Paragraph(label, head_style) for _, label in pdf_columns]]
     for d in data:
         row = _export_row(d)
-        table_data.append([Paragraph(str(row[i] if row[i] is not None else ""), cell_style) for i, _ in pdf_columns])
+        table_data.append([Paragraph(escape(str(row[i] if row[i] is not None else "")), cell_style) for i, _ in pdf_columns])
 
     table = Table(table_data, repeatRows=1, colWidths=[55, 55, 330, 55, 55, 120, 55])
     table.setStyle(TableStyle([

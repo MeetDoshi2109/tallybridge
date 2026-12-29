@@ -15,6 +15,8 @@ class UploadedFile(Base):
     file_hash   = Column(String, nullable=False, index=True)
     file_path   = Column(String, nullable=False)
     status      = Column(String, default="UPLOADED")  # UPLOADED | PROCESSING | PROCESSED | FAILED
+    bank_name      = Column(String)   # detected bank (bank statements only)
+    account_number = Column(String)   # detected account number (best-effort)
     created_at  = Column(DateTime, server_default=func.now())
 
     company          = relationship("Company", back_populates="uploaded_files")

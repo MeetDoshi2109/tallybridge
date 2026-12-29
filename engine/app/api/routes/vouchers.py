@@ -16,8 +16,9 @@ import io
 import json
 import uuid
 from datetime import datetime
+from xml.sax.saxutils import escape
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update, delete
@@ -198,7 +199,7 @@ async def export_vouchers_excel(company_id: str | None = None, db: AsyncSession 
         return {
             "success": False,
             "data": None,
-            "error": {"code": "EXCEL_UNAVAILABLE", "message": "openpyxl is not installed."},
+            "error": {"code": "EXCEL_UNAVAILABLE", "message": "Excel export isn't available right now because a required component is missing on the server. Please use CSV or JSON export instead."},
             "request_id": str(uuid.uuid4()),
         }
 
@@ -236,7 +237,7 @@ async def export_vouchers_pdf(company_id: str | None = None, db: AsyncSession = 
         return {
             "success": False,
             "data": None,
-            "error": {"code": "PDF_UNAVAILABLE", "message": "reportlab is not installed."},
+            "error": {"code": "PDF_UNAVAILABLE", "message": "PDF export isn't available right now because a required component is missing on the server. Please use CSV or Excel export instead."},
             "request_id": str(uuid.uuid4()),
         }
 
@@ -267,7 +268,7 @@ async def export_vouchers_pdf(company_id: str | None = None, db: AsyncSession = 
     table_data = [[Paragraph(label, head_style) for _, label in pdf_columns]]
     for d in data:
         row = _voucher_export_row(d)
-        table_data.append([Paragraph(str(row[i] if row[i] is not None else ""), cell_style) for i, _ in pdf_columns])
+        table_data.append([Paragraph(escape(str(row[i] if row[i] is not None else "")), cell_style) for i, _ in pdf_columns])
 
     table = Table(table_data, repeatRows=1, colWidths=[60, 60, 400, 80, 70, 74])
     table.setStyle(TableStyle([

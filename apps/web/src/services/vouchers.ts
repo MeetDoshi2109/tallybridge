@@ -74,6 +74,7 @@ export const vouchersService = {
           submitted_count: number
           imported_count: number
           failed_count: number
+          errors?: string[]
         }>
       >('/tally/import', {
         company_id: companyId,
@@ -106,6 +107,18 @@ export const vouchersService = {
       params: companyId ? { company_id: companyId } : undefined,
       responseType: 'blob',
     })
+    const contentType = String(res.headers['content-type'] || '')
+    if (format !== 'json' && contentType.includes('application/json')) {
+      const text = await (res.data as Blob).text()
+      let message = 'Export failed'
+      try {
+        const parsed = JSON.parse(text)
+        message = parsed?.error?.message ?? parsed?.detail ?? message
+      } catch {
+        /* keep default message */
+      }
+      throw new Error(message)
+    }
     const meta = {
       csv: { type: 'text/csv;charset=utf-8;', ext: 'csv' },
       excel: { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ext: 'xlsx' },

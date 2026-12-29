@@ -13,9 +13,28 @@ class TallyBridgeError(Exception):
         super().__init__(message)
 
 
+# Plain-English labels so users never see internal model names in error messages.
+_ENTITY_LABELS = {
+    "Company": "Company",
+    "File": "Uploaded file",
+    "Job": "Processing job",
+    "Ledger": "Ledger",
+    "LedgerMapping": "Ledger mapping",
+    "Voucher": "Voucher",
+    "Transaction": "Transaction",
+    "ImportBatch": "Import batch",
+    "SampleFile": "Sample file",
+}
+
+
 class NotFoundError(TallyBridgeError):
     def __init__(self, entity: str, entity_id: str):
-        super().__init__("NOT_FOUND", f"{entity} '{entity_id}' not found.", 404)
+        label = _ENTITY_LABELS.get(entity, entity)
+        super().__init__(
+            "NOT_FOUND",
+            f"{label} could not be found. It may have already been deleted — please refresh and try again.",
+            404,
+        )
 
 
 class DuplicateError(TallyBridgeError):
@@ -25,7 +44,12 @@ class DuplicateError(TallyBridgeError):
 
 class TallyConnectionError(TallyBridgeError):
     def __init__(self, detail: str = ""):
-        super().__init__("TALLY_CONNECTION_FAILED", f"Unable to connect to Tally. {detail}", 503)
+        # Prefer the caller's specific, actionable sentence; fall back to generic guidance.
+        message = detail.strip() or (
+            "Could not connect to Tally. Make sure Tally is running with a company open, "
+            "and that the XML/HTTP port is enabled (F1 → Settings → Advanced Configuration)."
+        )
+        super().__init__("TALLY_CONNECTION_FAILED", message, 503)
 
 
 class ValidationError(TallyBridgeError):

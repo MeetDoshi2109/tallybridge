@@ -11,6 +11,8 @@ import {
   X,
   ArrowLeftRight,
   ShieldCheck,
+  BookMarked,
+  AlertTriangle,
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useAppStore } from '../store/appStore'
@@ -26,6 +28,7 @@ const primaryNav = [
 const operationsNav = [
   { name: 'Reconciliation', href: '/reconciliation', icon: GitMerge },
   { name: 'Import History', href: '/history',        icon: Clock },
+  { name: 'Error Logs',     href: '/logs',           icon: AlertTriangle },
   { name: 'Settings',       href: '/settings',       icon: Settings },
   { name: 'Setup Guide',    href: '/guide',          icon: BookMarked },
 ]

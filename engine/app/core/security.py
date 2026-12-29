@@ -21,5 +21,5 @@ def require_auth(
     if credentials is None or credentials.credentials != settings.session_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or missing session token.",
+            detail="Your session is invalid or has expired. Please refresh the page to continue.",
         )

@@ -2,7 +2,14 @@
 TallyPrime XML request templates.
 Each template produces a complete, valid XML envelope for TallyPrime.
 """
+import re
+from datetime import datetime
 from typing import Any
+
+DATE_INPUT_FORMATS = (
+    "%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y",
+    "%Y/%m/%d", "%d %b %Y", "%d %B %Y",
+)
 
 
 def ledger_export_xml(company_name: str) -> str:
@@ -23,12 +30,28 @@ def ledger_export_xml(company_name: str) -> str:
 </ENVELOPE>"""
 
 
-def voucher_import_xml(vouchers: list, ledgers: list | None = None) -> str:
+def voucher_import_xml(
+    vouchers: list,
+    ledgers: list | None = None,
+    company_name: str | None = None,
+) -> str:
     """
     Build a TallyPrime XML envelope.
-    When `ledgers` is provided, emits <LEDGER ACTION="Create"> masters first
-    so Tally auto-creates any missing ledgers instead of rejecting vouchers.
+
+    - When `ledgers` is provided, emits <LEDGER ACTION="Create"> masters first
+      so Tally auto-creates missing ledgers instead of rejecting vouchers.
+    - When `company_name` is provided, targets that company via
+      <SVCURRENTCOMPANY> and sets the request period (<SVFROMDATE>/<SVTODATE>)
+      to span the batch, so voucher dates inside the range are accepted.
     """
+    company_var = f"<SVCURRENTCOMPANY>{_esc(company_name)}</SVCURRENTCOMPANY>" if company_name else ""
+    period_vars = _period_vars(vouchers) if company_name else ""
+    master_static = f"<STATICVARIABLES>{company_var}</STATICVARIABLES>" if company_var else ""
+    voucher_static = (
+        f"<STATICVARIABLES>{company_var}{period_vars}</STATICVARIABLES>"
+        if (company_var or period_vars) else ""
+    )
+
     master_xml = ""
     if ledgers:
         master_items = []
@@ -55,6 +78,7 @@ def voucher_import_xml(vouchers: list, ledgers: list | None = None) -> str:
     <IMPORTDATA>
       <REQUESTDESC>
         <REPORTNAME>All Masters</REPORTNAME>
+        {master_static}
       </REQUESTDESC>
       <REQUESTDATA>
         {master_xml}
@@ -63,6 +87,7 @@ def voucher_import_xml(vouchers: list, ledgers: list | None = None) -> str:
     <IMPORTDATA>
       <REQUESTDESC>
         <REPORTNAME>Vouchers</REPORTNAME>
+        {voucher_static}
       </REQUESTDESC>
       <REQUESTDATA>
         <TALLYMESSAGE xmlns:UDF="TallyUDF">
@@ -72,6 +97,13 @@ def voucher_import_xml(vouchers: list, ledgers: list | None = None) -> str:
     </IMPORTDATA>
   </BODY>
 </ENVELOPE>"""
+
+
+def _period_vars(vouchers: list) -> str:
+    dates = sorted(d for d in (_tally_date(v.voucher_date) for v in vouchers) if len(d) == 8)
+    if not dates:
+        return ""
+    return f"<SVFROMDATE>{dates[0]}</SVFROMDATE><SVTODATE>{dates[-1]}</SVTODATE>"
 
 
 def _voucher_xml(v: Any) -> str:
@@ -89,11 +121,29 @@ def _voucher_xml(v: Any) -> str:
           </ALLLEDGERENTRIES.LIST>"""
 
     return f"""<VOUCHER VCHTYPE="{_esc(v.voucher_type)}" ACTION="Create">
-        <DATE>{v.voucher_date.replace('-', '')}</DATE>
+        <DATE>{_tally_date(v.voucher_date)}</DATE>
         <VOUCHERTYPENAME>{_esc(v.voucher_type)}</VOUCHERTYPENAME>
         <NARRATION>{_esc(v.narration or '')}</NARRATION>
         {entries_xml}
       </VOUCHER>"""
+
+
+def _tally_date(value) -> str:
+    """Normalise assorted date inputs to Tally's YYYYMMDD format."""
+    if value is None:
+        return ""
+    s = str(value).strip()
+    if not s:
+        return ""
+    s = s.split("T")[0].split(" ")[0]
+    if re.fullmatch(r"\d{8}", s):
+        return s
+    for fmt in DATE_INPUT_FORMATS:
+        try:
+            return datetime.strptime(s, fmt).strftime("%Y%m%d")
+        except ValueError:
+            continue
+    return re.sub(r"\D", "", s)
 
 
 def _esc(text: str) -> str:

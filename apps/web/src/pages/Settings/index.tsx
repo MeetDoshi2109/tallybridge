@@ -47,9 +47,23 @@ export default function Settings() {
 
   const connectMutation = useMutation({
     mutationFn: () => api.post('/tally/connect', { host: tallyHost, port: Number(tallyPort) }),
-    onSuccess: () => {
-      setTallyInfo(`Connected to Tally at ${tallyHost}:${tallyPort}`)
-      toast.success('Connected to Tally!')
+    onSuccess: async (res) => {
+      const data = res.data?.data ?? {}
+      const imported: string[] = data.imported ?? []
+      const label = `Connected to Tally at ${tallyHost}:${tallyPort}`
+
+      await queryClient.invalidateQueries({ queryKey: ['companies'] })
+
+      if (imported.length > 0) {
+        const list = await companiesService.list()
+        const match = list.find((c) => imported.includes(c.name))
+        if (!activeCompany && (match || list[0])) setActiveCompany(match ?? list[0])
+        setTallyInfo(`${label} · Imported ${imported.length} company(ies) from Tally: ${imported.join(', ')}`)
+        toast.success(`Connected! Imported ${imported.length} company(ies) from Tally.`)
+      } else {
+        setTallyInfo(label)
+        toast.success('Connected to Tally!')
+      }
     },
     onError: () => {
       setTallyInfo(null)

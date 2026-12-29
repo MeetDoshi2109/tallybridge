@@ -32,8 +32,13 @@ class TallyERP9XMLAdapter(TallyAdapter):
         resp = await self._conn.post_xml(xml)
         return self._parse_ledgers(resp)
 
-    async def import_vouchers(self, vouchers: list) -> dict:
-        xml  = templates.voucher_import_xml(vouchers)
+    async def import_vouchers(
+        self,
+        vouchers: list,
+        ledgers: list | None = None,
+        company_name: str | None = None,
+    ) -> dict:
+        xml  = templates.voucher_import_xml(vouchers, company_name=company_name)
         resp = await self._conn.post_xml(xml)
         return self._handler.parse_import_response(resp)
 

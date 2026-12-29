@@ -107,6 +107,8 @@ async def list_files(company_id: str | None = None, db: AsyncSession = Depends(g
             "file_type": f.file_type,
             "source_type": f.source_type,
             "status": f.status,
+            "bank_name": f.bank_name,
+            "account_number": f.account_number,
             "transaction_count": tx_count,
             "created_at": str(f.created_at),
         })
@@ -128,6 +130,8 @@ async def get_file(file_id: str, db: AsyncSession = Depends(get_db)):
         "file_type": record.file_type,
         "source_type": record.source_type,
         "status": record.status,
+        "bank_name": record.bank_name,
+        "account_number": record.account_number,
         "transaction_count": tx_count,
         "created_at": str(record.created_at),
     })

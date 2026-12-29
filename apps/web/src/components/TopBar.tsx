@@ -17,6 +17,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/history': 'Tally Import Logs',
   '/settings': 'Workspace Settings',
   '/guide': 'Setup & Feature Guide',
+  '/logs': 'Error Logs',
 }
 
 export default function TopBar() {

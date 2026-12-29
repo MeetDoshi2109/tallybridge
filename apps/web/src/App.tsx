@@ -8,6 +8,8 @@ import Vouchers from './pages/Vouchers'
 import Reconciliation from './pages/Reconciliation'
 import History from './pages/History'
 import Settings from './pages/Settings'
+import Guide from './pages/Guide'
+import Logs from './pages/Logs'
 
 export default function App() {
   return (
@@ -23,6 +25,7 @@ export default function App() {
         <Route path="history"        element={<History />} />
         <Route path="settings"       element={<Settings />} />
         <Route path="guide"          element={<Guide />} />
+        <Route path="logs"           element={<Logs />} />
         <Route path="*"              element={<Navigate to="/dashboard" replace />} />
       </Route>
     </Routes>

@@ -77,3 +77,14 @@ class AuditLog(Base):
     created_at  = Column(DateTime, server_default=func.now())
 
     user = relationship("User", back_populates="audit_logs")
+
+
+class ErrorLog(Base):
+    __tablename__ = "error_logs"
+
+    id         = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    level      = Column(String, default="ERROR")   # ERROR | WARNING | INFO
+    source     = Column(String)                     # failing action / endpoint
+    message    = Column(String, nullable=False)
+    detail     = Column(String)                     # full reason / raw response / traceback
+    created_at = Column(DateTime, server_default=func.now(), index=True)

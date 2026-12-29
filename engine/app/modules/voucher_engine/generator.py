@@ -8,8 +8,9 @@ import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from app.database.models import Voucher, VoucherEntry, Ledger, Transaction
+from app.database.models import Voucher, VoucherEntry, Ledger, Transaction, UploadedFile
 from app.modules.voucher_engine.type_detector import detect_voucher_type
+from app.modules.bank_detection.detector import format_bank_ledger
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +29,10 @@ class VoucherGenerator:
         """
         ledger_name = tx.approved_ledger or tx.suggested_ledger or "Suspense Account"
 
-        # Resolve the bank/cash ledger from the company's ledger list
-        bank_ledger = await self._get_bank_ledger(company_id, db)
+        # Resolve the bank/cash ledger for this voucher. Prefer the bank name +
+        # account number detected from the source statement; otherwise fall back
+        # to the company's existing bank ledger, then to a generic name.
+        bank_ledger = await self._resolve_bank_ledger(tx, company_id, db)
         if not bank_ledger:
             bank_ledger = "Bank Account"   # fallback name
 
@@ -86,6 +89,29 @@ class VoucherGenerator:
         total_debit  = sum(e.debit_paise  for e in entries)
         total_credit = sum(e.credit_paise for e in entries)
         return total_debit == total_credit
+
+    async def _resolve_bank_ledger(
+        self, tx: Transaction, company_id: str, db: AsyncSession
+    ) -> str | None:
+        """Bank-side ledger label for the voucher.
+
+        Priority:
+          1. Bank name + account number detected from the source statement
+             (e.g. "HDFC Bank A/c 123456").
+          2. Any existing bank ledger already defined for the company.
+        """
+        if tx.file_id:
+            file_result = await db.execute(
+                select(UploadedFile.bank_name, UploadedFile.account_number).where(
+                    UploadedFile.id == tx.file_id
+                )
+            )
+            row = file_result.one_or_none()
+            if row:
+                label = format_bank_ledger(row[0], row[1])
+                if label:
+                    return label
+        return await self._get_bank_ledger(company_id, db)
 
     async def _get_bank_ledger(self, company_id: str, db: AsyncSession) -> str | None:
         result = await db.execute(

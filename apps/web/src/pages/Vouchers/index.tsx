@@ -126,14 +126,23 @@ export default function Vouchers() {
         activeCompany.tally_version,
         dryRun
       )
-      toast.success(
-        dryRun
-          ? `Dry run OK: ${res.submitted_count} voucher(s) validated for Tally`
-          : `Import complete: ${res.imported_count} imported, ${res.failed_count} failed`
-      )
+      if (!dryRun && (res.failed_count > 0 || (res.errors && res.errors.length > 0))) {
+        const reason = res.errors && res.errors.length > 0 ? res.errors[0] : 'Tally rejected one or more vouchers.'
+        toast.error(
+          `Import finished: ${res.imported_count} imported, ${res.failed_count} failed. ${reason}`,
+          { duration: 8000 }
+        )
+      } else {
+        toast.success(
+          dryRun
+            ? `Dry run OK: ${res.submitted_count} voucher(s) validated for Tally`
+            : `Import complete: ${res.imported_count} imported, ${res.failed_count} failed`
+        )
+      }
       refresh()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not reach Tally. Use Download XML instead.')
+      refresh()
     } finally {
       setBusy(false)
     }

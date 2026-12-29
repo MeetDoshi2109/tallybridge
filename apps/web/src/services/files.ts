@@ -8,6 +8,8 @@ export interface UploadedFile {
   file_type: string
   source_type: string
   status: string
+  bank_name: string | null
+  account_number: string | null
   transaction_count: number
   created_at: string
 }

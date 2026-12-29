@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database.connection import AsyncSessionLocal
 from app.database.models import UploadedFile, ProcessingJob, Transaction
 from app.modules.document_parser.parser import DocumentParser
-from app.modules.bank_detection.detector import BankDetector
+from app.modules.bank_detection.detector import BankDetector, find_account_number
 from app.modules.bank_detection.parsers import normalise_row
 from app.modules.transaction_engine.normaliser import TransactionNormaliser
 from app.modules.transaction_engine.duplicate_detector import DuplicateDetector
@@ -58,8 +58,17 @@ async def _run(job_id: str, opts: dict, db: AsyncSession) -> None:
     # 2. Bank detection (only for bank statements)
     bank_code = "GENERIC"
     if file_record.source_type == "BANK_STATEMENT":
-        bank_code = BankDetector().detect(" ".join(str(r) for r in raw_rows[:5]))
+        raw_text  = parser.extract_text(file_record.file_path, file_record.file_type, ocr_enabled=ocr_flag)
+        row_text  = " ".join(str(r) for r in raw_rows[:5])
+        bank_code = BankDetector().detect(raw_text) if raw_text else "GENERIC"
+        if bank_code == "GENERIC":
+            bank_code = BankDetector().detect(row_text)
         raw_rows  = [normalise_row(r, bank_code) for r in raw_rows]
+        # Persist a friendly bank label + best-effort account number for display & ledgers.
+        file_record.bank_name      = BankDetector().display_name(bank_code)
+        file_record.account_number = find_account_number(raw_text) or find_account_number(
+            " ".join(str(r) for r in raw_rows)
+        )
 
     # 3. Load user-defined mapping rules for this company (highest priority)
     from app.database.models import LedgerMapping, Ledger

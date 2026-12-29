@@ -15,17 +15,37 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.api.dependencies import get_db, require_auth
+from app.api.routes.companies import ensure_company
 from app.config import settings
-from app.database.models import Voucher, ImportLog, Ledger
+from app.database.models import Voucher, ImportLog, Ledger, Company
 from app.integrations.tally.detector import TallyDetector
 from app.integrations.tally.connection import TallyConnection
 from app.core.exceptions import TallyConnectionError, NotFoundError
+from app.core.error_log import record_error
 
 router = APIRouter(tags=["tally"], dependencies=[Depends(require_auth)])
 
 
 def _ok(data):
     return {"success": True, "data": data, "error": None, "request_id": str(uuid.uuid4())}
+
+
+def _tally_error_hint(errors: list[str]) -> str | None:
+    """Turn Tally's terse LINEERROR text into an actionable hint for the user."""
+    joined = " ".join(errors).lower()
+    if "date" in joined and ("missing" in joined or "out of" in joined or "range" in joined):
+        return (
+            "Tally reported a voucher-date problem. This usually means the date is outside the "
+            "company's active period / financial year. In Tally press Alt+F2 (Change Period) and "
+            "set it to include your voucher dates, then retry. Note: the educational/student "
+            "version of Tally only allows the 1st, 2nd and last day of each month."
+        )
+    if "ledger" in joined and ("does not exist" in joined or "not found" in joined):
+        return (
+            "Tally reported a missing ledger. Re-run the push — missing ledger masters are now "
+            "created automatically — or create the ledger manually in Tally first."
+        )
+    return None
 
 
 @router.post("/tally/detect")
@@ -35,19 +55,68 @@ async def detect_tally(body: dict | None = None):
     detector = TallyDetector(host, port)
     info = await detector.detect()
     if not info:
-        raise TallyConnectionError("No response from Tally.")
+        raise TallyConnectionError(
+            f"Tally did not respond at {host}:{port}. Make sure Tally is running with a company "
+            "open, and that the XML/HTTP port is enabled (F1 → Settings → Advanced Configuration)."
+        )
     return _ok(info)
 
 
 @router.post("/tally/connect")
-async def connect_tally(body: dict | None = None):
+async def connect_tally(body: dict | None = None, db: AsyncSession = Depends(get_db)):
     host = (body or {}).get("host") or settings.tally_host
     port = int((body or {}).get("port") or settings.tally_port)
     conn = TallyConnection(host, port)
     result = await conn.test()
     if not result:
-        raise TallyConnectionError()
-    return _ok({"connected": True, "host": host, "port": port})
+        await record_error(
+            source="tally.connect",
+            message=f"Tally not reachable at {host}:{port}",
+            detail="Ensure Tally is running with a company loaded and the XML/HTTP interface enabled.",
+            level="WARNING",
+        )
+        raise TallyConnectionError(
+            f"Tally did not respond at {host}:{port}. Make sure Tally is running with a company "
+            "open, and that the XML/HTTP port is enabled (F1 → Settings → Advanced Configuration)."
+        )
+
+    # On a successful connection, pull the company list from Tally and auto-import
+    # any companies we don't already track, so the user doesn't have to add them by hand.
+    detected = await TallyDetector(host, port).detect()
+    tally_version = (detected or {}).get("adapter", "PRIME")
+
+    tally_companies = await conn.get_companies()
+    if not tally_companies:
+        raw = (conn.last_raw_response or "").strip()
+        await record_error(
+            source="tally.connect",
+            message="Connected to Tally but the company list came back empty",
+            detail=(
+                "Tally accepted the request but returned no company names, so nothing could be "
+                "auto-imported. Usual cause: no company is open in Tally, or the XML-port reply "
+                f"uses an unrecognised format. Raw Tally response (first 800 chars): {raw[:800]!r}"
+            ),
+            level="WARNING",
+        )
+    imported, existing = [], []
+    for c in tally_companies:
+        name = (c.get("name") or "").strip()
+        if not name:
+            continue
+        _, created = await ensure_company(db, name, tally_version)
+        (imported if created else existing).append(name)
+    await db.commit()
+
+    return _ok({
+        "connected": True,
+        "host": host,
+        "port": port,
+        "product": (detected or {}).get("product"),
+        "version": (detected or {}).get("version"),
+        "companies": [c.get("name") for c in tally_companies if c.get("name")],
+        "imported": imported,
+        "existing": existing,
+    })
 
 
 @router.get("/tally/companies")
@@ -84,12 +153,18 @@ async def export_vouchers_xml(body: dict, db: AsyncSession = Depends(get_db)):
             l_stmt = l_stmt.where(Ledger.company_id == company_id)
         ledgers = (await db.execute(l_stmt)).scalars().all()
 
+    company_name = None
+    target_company_id = company_id or (vouchers[0].company_id if vouchers else None)
+    if target_company_id:
+        company = (await db.execute(select(Company).where(Company.id == target_company_id))).scalar_one_or_none()
+        company_name = company.company_name if company else None
+
     if tally_version == "ERP9":
         from app.integrations.tally.erp9 import templates
-        xml_content = templates.voucher_import_xml(vouchers)
+        xml_content = templates.voucher_import_xml(vouchers, company_name=company_name)
     else:
         from app.integrations.tally.prime import templates
-        xml_content = templates.voucher_import_xml(vouchers, ledgers=ledgers)
+        xml_content = templates.voucher_import_xml(vouchers, ledgers=ledgers, company_name=company_name)
 
     return Response(
         content=xml_content,
@@ -102,6 +177,7 @@ async def export_vouchers_xml(body: dict, db: AsyncSession = Depends(get_db)):
 async def import_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
     tally_version = body.get("tally_version", "PRIME")
     voucher_ids   = body.get("voucher_ids", [])
+    company_id    = body.get("company_id")
     dry_run       = body.get("dry_run", False)
     host          = body.get("host") or settings.tally_host
     port          = int(body.get("port") or settings.tally_port)
@@ -117,14 +193,72 @@ async def import_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
     stmt = select(Voucher).where(Voucher.approval_status == "APPROVED")
     if voucher_ids:
         stmt = stmt.where(Voucher.id.in_(voucher_ids))
+    elif company_id:
+        stmt = stmt.where(Voucher.company_id == company_id)
     result = await db.execute(stmt)
     vouchers = result.unique().scalars().all()
 
+    # Resolve the target company name so the import hits the right company in Tally
+    # (sends <SVCURRENTCOMPANY>, and spans the batch dates via <SVFROMDATE>/<SVTODATE>).
+    company_name = None
+    target_company_id = company_id or (vouchers[0].company_id if vouchers else None)
+    if target_company_id:
+        company = (await db.execute(select(Company).where(Company.id == target_company_id))).scalar_one_or_none()
+        company_name = company.company_name if company else None
+
+    # A company can only be targeted if it is loaded/open in Tally. If it is not,
+    # Tally ignores <SVCURRENTCOMPANY> and posts into whichever company is open, so
+    # warn the user rather than mis-posting silently.
+    company_warning = None
+    if company_name and not dry_run and vouchers:
+        try:
+            open_names = {(c.get("name") or "").strip().lower() for c in await adapter.get_companies()}
+        except Exception:
+            open_names = set()
+        if open_names and company_name.strip().lower() not in open_names:
+            company_warning = (
+                f"'{company_name}' is not currently open in Tally. Tally can only post into a company "
+                "that is loaded — open that exact company in Tally, then retry. Until then the vouchers "
+                "may be posted into whichever company is open."
+            )
+
     batch_id = str(uuid.uuid4())
+    errors: list[str] = []
+
     if not dry_run and vouchers:
-        response = await adapter.import_vouchers(vouchers)
+        # Include ledger masters so Tally auto-creates any missing ledgers
+        # instead of rejecting the vouchers (the most common cause of failed pushes).
+        used_names = {e.ledger_name for v in vouchers for e in v.entries}
+        ledgers = []
+        if used_names:
+            ledgers = (await db.execute(select(Ledger).where(Ledger.ledger_name.in_(used_names)))).scalars().all()
+
+        try:
+            response = await adapter.import_vouchers(vouchers, ledgers=ledgers, company_name=company_name)
+        except Exception as exc:
+            reason = (
+                f"Tally at {host}:{port} did not respond. Make sure Tally is running with a company "
+                "open and the XML/HTTP port is enabled (F1 → Settings → Advanced Configuration), then retry."
+            )
+            # Mark the vouchers FAILED so the status reflects the attempt (otherwise
+            # the badge silently stays PENDING after a failed push).
+            for v in vouchers:
+                v.import_status   = "FAILED"
+                v.import_batch_id = batch_id
+                db.add(ImportLog(voucher_id=v.id, tally_response=reason, import_status="FAILED"))
+            await db.commit()
+            await record_error(
+                source="tally.import",
+                message="Push to Tally failed: Tally did not respond",
+                detail=f"{reason}\nTechnical detail: {type(exc).__name__}: {exc}\nBatch {batch_id} · {len(vouchers)} voucher(s)",
+                level="ERROR",
+            )
+            raise TallyConnectionError(reason)
+
         imported = response.get("imported_count", 0)
         failed   = response.get("failed_count", 0)
+        tally_errors = response.get("errors") or []
+        hint     = _tally_error_hint(tally_errors)
 
         for v in vouchers:
             v.import_status   = "IMPORTED" if response.get("success") else "FAILED"
@@ -135,6 +269,32 @@ async def import_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
                 import_status=v.import_status,
             )
             db.add(log)
+
+        if not response.get("success"):
+            detail = "\n".join(tally_errors) or str(response)
+            if hint:
+                detail = f"{hint}\n\nTally: {detail}"
+            if company_warning:
+                detail = f"{company_warning}\n\n{detail}"
+            await record_error(
+                source="tally.import",
+                message=f"Tally rejected voucher import ({failed or len(vouchers)} error(s))",
+                detail=detail,
+                level="ERROR",
+            )
+        elif company_warning:
+            await record_error(
+                source="tally.import",
+                message="Vouchers may have posted into the wrong Tally company",
+                detail=company_warning,
+                level="WARNING",
+            )
+
+        errors = list(tally_errors)
+        if hint:
+            errors = [hint, *errors]
+        if company_warning:
+            errors = [company_warning, *errors]
         await db.commit()
     else:
         imported, failed = len(vouchers), 0
@@ -145,6 +305,7 @@ async def import_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
         "submitted_count": len(vouchers),
         "imported_count": imported,
         "failed_count": failed,
+        "errors": errors,
     })
 
 

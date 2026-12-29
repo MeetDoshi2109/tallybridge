@@ -27,10 +27,19 @@ class Base(DeclarativeBase):
 
 async def init_db() -> None:
     """Create all tables on first run and seed starter company/ledgers if empty."""
-    from sqlalchemy import select
+    from sqlalchemy import select, text
     from app.database import models  # noqa: F401 — registers models with Base
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # create_all does not add columns to existing tables — patch new ones here.
+        cols = {
+            row[1]
+            for row in (await conn.execute(text("PRAGMA table_info(uploaded_files)"))).fetchall()
+        }
+        if "bank_name" not in cols:
+            await conn.execute(text("ALTER TABLE uploaded_files ADD COLUMN bank_name VARCHAR"))
+        if "account_number" not in cols:
+            await conn.execute(text("ALTER TABLE uploaded_files ADD COLUMN account_number VARCHAR"))
 
     # Seed default organisation, company, and common Tally ledgers on first boot
     async with AsyncSessionLocal() as session:

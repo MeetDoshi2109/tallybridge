@@ -30,9 +30,18 @@ class TallyAdapter(ABC):
         """Return ledger list for the given Tally company."""
 
     @abstractmethod
-    async def import_vouchers(self, vouchers: list) -> dict:
+    async def import_vouchers(
+        self,
+        vouchers: list,
+        ledgers: list | None = None,
+        company_name: str | None = None,
+    ) -> dict:
         """
         Send vouchers to Tally.
+        When `ledgers` is provided, ledger masters are emitted first so Tally
+        auto-creates missing ledgers instead of rejecting the vouchers.
+        When `company_name` is provided, the request targets that company via
+        <SVCURRENTCOMPANY> and spans the batch dates via <SVFROMDATE>/<SVTODATE>.
         IMPORTANT: always inspect Tally's response counts.
         Never infer success from an HTTP 200 alone.
         """

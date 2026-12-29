@@ -211,7 +211,7 @@ export default function Import() {
           <table className="w-full text-sm">
             <thead className="border-b border-slate-200 bg-slate-50">
               <tr>
-                {['Filename', 'Type', 'Source', 'Extracted Rows', 'Status', 'Actions'].map((h) => (
+                {['Filename', 'Type', 'Source', 'Bank / Account', 'Extracted Rows', 'Status', 'Actions'].map((h) => (
                   <th key={h} className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
                     {h}
                   </th>
@@ -221,12 +221,12 @@ export default function Import() {
             <tbody className="divide-y divide-slate-100">
               {isLoading && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-400">Loading…</td>
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400">Loading…</td>
                 </tr>
               )}
               {!isLoading && uploadedFiles.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
+                  <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
                     No files uploaded yet. Drop a file above or try one of the sample bank statements.
                   </td>
                 </tr>
@@ -237,6 +237,18 @@ export default function Import() {
                   <td className="px-4 py-3 text-slate-600">{f.file_type}</td>
                   <td className="px-4 py-3 text-slate-600">
                     {f.source_type === 'BANK_STATEMENT' ? 'Bank Statement' : 'Excel Accounting'}
+                  </td>
+                  <td className="px-4 py-3 text-slate-600">
+                    {f.bank_name || f.account_number ? (
+                      <div>
+                        <div className="font-medium text-slate-800">{f.bank_name || '—'}</div>
+                        {f.account_number && (
+                          <div className="text-xs text-slate-400">A/c {f.account_number}</div>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-slate-300">—</span>
+                    )}
                   </td>
                   <td className="px-4 py-3 font-medium text-slate-800">{f.transaction_count}</td>
                   <td className="px-4 py-3">
