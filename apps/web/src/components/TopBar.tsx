@@ -16,6 +16,7 @@ const PAGE_TITLES: Record<string, string> = {
   '/reconciliation': 'Bank Reconciliation',
   '/history': 'Tally Import Logs',
   '/settings': 'Workspace Settings',
+  '/guide': 'Setup & Feature Guide',
 }
 
 export default function TopBar() {

@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, X, Trash2, Search, FilePlus2, Sparkles, Download, Eye, EyeOff, Layers, List, Zap } from 'lucide-react'
+import { Check, X, Trash2, Search, FilePlus2, Sparkles, Download, Eye, EyeOff, Layers, List, Zap, ChevronDown, FileText, FileSpreadsheet, FileJson } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { clsx } from 'clsx'
 import { transactionsService, Transaction, PartyGroup } from '../../services/transactions'
@@ -46,6 +46,7 @@ export default function Transactions() {
   const [bulkLedger, setBulkLedger] = useState('')
   const [rememberRule, setRememberRule] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
 
   const { data: transactions = [], isLoading } = useQuery({
     queryKey: ['transactions', activeCompany?.id],
@@ -171,10 +172,11 @@ export default function Transactions() {
     }
   }
 
-  const handleExportCsv = async () => {
+  const handleExport = async (format: 'csv' | 'excel' | 'pdf' | 'json') => {
+    setExportOpen(false)
     try {
-      await transactionsService.exportCsv(activeCompany?.id)
-      toast.success('Transactions exported to CSV')
+      await transactionsService.exportFile(format, activeCompany?.id)
+      toast.success(`Transactions exported to ${format === 'excel' ? 'Excel' : format.toUpperCase()}`)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Export failed')
     }
@@ -276,10 +278,39 @@ export default function Transactions() {
             <Sparkles className="h-4 w-4 text-brand-600" />
             Auto-Classify
           </button>
-          <button onClick={handleExportCsv} disabled={transactions.length === 0} className="btn-secondary">
-            <Download className="h-4 w-4" />
-            Export CSV
-          </button>
+          <div className="relative">
+            <button
+              onClick={() => setExportOpen((v) => !v)}
+              disabled={transactions.length === 0}
+              className="btn-secondary"
+            >
+              <Download className="h-4 w-4" />
+              Export
+              <ChevronDown className={clsx('h-3.5 w-3.5 transition-transform', exportOpen && 'rotate-180')} />
+            </button>
+            {exportOpen && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setExportOpen(false)} />
+                <div className="absolute right-0 z-20 mt-1 w-40 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                  {([
+                    { fmt: 'csv', label: 'CSV', Icon: FileText },
+                    { fmt: 'excel', label: 'Excel', Icon: FileSpreadsheet },
+                    { fmt: 'pdf', label: 'PDF', Icon: FileText },
+                    { fmt: 'json', label: 'JSON', Icon: FileJson },
+                  ] as const).map(({ fmt, label, Icon }) => (
+                    <button
+                      key={fmt}
+                      onClick={() => handleExport(fmt)}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                    >
+                      <Icon className="h-4 w-4 text-slate-400" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
           <button onClick={handleOneClickPipeline} disabled={busy || transactions.length === 0} className="btn-primary">
             <Zap className="h-4 w-4" />
             {selected.size > 0 ? `Approve & Generate (${selected.size})` : '1-Click Approve & Generate'}

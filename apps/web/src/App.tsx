@@ -22,6 +22,7 @@ export default function App() {
         <Route path="reconciliation" element={<Reconciliation />} />
         <Route path="history"        element={<History />} />
         <Route path="settings"       element={<Settings />} />
+        <Route path="guide"          element={<Guide />} />
         <Route path="*"              element={<Navigate to="/dashboard" replace />} />
       </Route>
     </Routes>

@@ -110,15 +110,21 @@ export const transactionsService = {
       .then((r) => r.data.data)
   },
 
-  async exportCsv(companyId?: string) {
-    const res = await api.get('/transactions/export-csv', {
+  async exportFile(format: 'csv' | 'excel' | 'pdf' | 'json', companyId?: string) {
+    const res = await api.get(`/transactions/export-${format}`, {
       params: companyId ? { company_id: companyId } : undefined,
       responseType: 'blob',
     })
-    const url = window.URL.createObjectURL(new Blob([res.data], { type: 'text/csv;charset=utf-8;' }))
+    const meta = {
+      csv: { type: 'text/csv;charset=utf-8;', ext: 'csv' },
+      excel: { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ext: 'xlsx' },
+      pdf: { type: 'application/pdf', ext: 'pdf' },
+      json: { type: 'application/json', ext: 'json' },
+    }[format]
+    const url = window.URL.createObjectURL(new Blob([res.data], { type: meta.type }))
     const a = document.createElement('a')
     a.href = url
-    a.download = 'tallybridge_transactions.csv'
+    a.download = `tallybridge_transactions.${meta.ext}`
     document.body.appendChild(a)
     a.click()
     a.remove()

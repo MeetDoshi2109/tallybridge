@@ -27,6 +27,7 @@ const operationsNav = [
   { name: 'Reconciliation', href: '/reconciliation', icon: GitMerge },
   { name: 'Import History', href: '/history',        icon: Clock },
   { name: 'Settings',       href: '/settings',       icon: Settings },
+  { name: 'Setup Guide',    href: '/guide',          icon: BookMarked },
 ]
 
 export default function Sidebar() {

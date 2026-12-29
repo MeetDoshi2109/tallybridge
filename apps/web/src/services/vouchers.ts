@@ -100,4 +100,25 @@ export const vouchersService = {
     a.remove()
     window.URL.revokeObjectURL(url)
   },
+
+  async exportFile(format: 'csv' | 'excel' | 'pdf' | 'json', companyId?: string) {
+    const res = await api.get(`/vouchers/export-${format}`, {
+      params: companyId ? { company_id: companyId } : undefined,
+      responseType: 'blob',
+    })
+    const meta = {
+      csv: { type: 'text/csv;charset=utf-8;', ext: 'csv' },
+      excel: { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', ext: 'xlsx' },
+      pdf: { type: 'application/pdf', ext: 'pdf' },
+      json: { type: 'application/json', ext: 'json' },
+    }[format]
+    const url = window.URL.createObjectURL(new Blob([res.data], { type: meta.type }))
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `tallybridge_vouchers.${meta.ext}`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    window.URL.revokeObjectURL(url)
+  },
 }

@@ -1,6 +1,9 @@
 """
 GET    /api/v1/transactions                    – list transactions
 GET    /api/v1/transactions/export-csv         – download transactions as CSV
+GET    /api/v1/transactions/export-json        – download transactions as JSON
+GET    /api/v1/transactions/export-excel       – download transactions as XLSX
+GET    /api/v1/transactions/export-pdf         – download transactions as PDF
 POST   /api/v1/transactions/auto-classify      – re-run simple narration & ledger classifier
 POST   /api/v1/transactions/bulk-review        – approve/reject in bulk
 POST   /api/v1/transactions/bulk-assign-ledger – assign a ledger to many transactions
@@ -9,6 +12,7 @@ DELETE /api/v1/transactions/{id}               – delete transaction
 """
 import csv
 import io
+import json
 import uuid
 from datetime import datetime
 
@@ -56,6 +60,39 @@ def _tx_dict(t: Transaction) -> dict:
     }
 
 
+EXPORT_HEADERS = [
+    "Date", "Voucher Type", "Payment Mode", "Simple Narration", "Original Narration",
+    "Reference No", "Debit", "Credit", "Balance", "Ledger", "Confidence %", "Status",
+]
+
+
+def _export_row(d: dict) -> list:
+    return [
+        d["transaction_date"],
+        d["voucher_type"],
+        d["payment_mode"],
+        d["narration_cleaned"],
+        d["narration"],
+        d["reference_number"] or "",
+        d["debit_amount"],
+        d["credit_amount"],
+        d["balance"],
+        d["approved_ledger"] or d["suggested_ledger"] or "",
+        d["confidence_score"] if d["confidence_score"] is not None else "",
+        d["approval_status"],
+    ]
+
+
+async def _load_export_rows(company_id: str | None, db: AsyncSession) -> list[dict]:
+    stmt = select(Transaction)
+    if company_id:
+        file_ids_subq = select(UploadedFile.id).where(UploadedFile.company_id == company_id)
+        stmt = stmt.where(Transaction.file_id.in_(file_ids_subq))
+    stmt = stmt.order_by(Transaction.transaction_date.asc())
+    rows = (await db.execute(stmt)).scalars().all()
+    return [_tx_dict(t) for t in rows]
+
+
 @router.get("/transactions")
 async def list_transactions(
     company_id: str | None = None,
@@ -82,40 +119,135 @@ async def export_transactions_csv(
     company_id: str | None = None,
     db: AsyncSession = Depends(get_db),
 ):
-    stmt = select(Transaction)
-    if company_id:
-        file_ids_subq = select(UploadedFile.id).where(UploadedFile.company_id == company_id)
-        stmt = stmt.where(Transaction.file_id.in_(file_ids_subq))
-    stmt = stmt.order_by(Transaction.transaction_date.asc())
-    rows = (await db.execute(stmt)).scalars().all()
+    data = await _load_export_rows(company_id, db)
 
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow([
-        "Date", "Voucher Type", "Payment Mode", "Simple Narration", "Original Narration",
-        "Reference No", "Debit", "Credit", "Balance", "Ledger", "Confidence %", "Status",
-    ])
-    for t in rows:
-        d = _tx_dict(t)
-        writer.writerow([
-            d["transaction_date"],
-            d["voucher_type"],
-            d["payment_mode"],
-            d["narration_cleaned"],
-            d["narration"],
-            d["reference_number"] or "",
-            d["debit_amount"],
-            d["credit_amount"],
-            d["balance"],
-            d["approved_ledger"] or d["suggested_ledger"] or "",
-            d["confidence_score"] if d["confidence_score"] is not None else "",
-            d["approval_status"],
-        ])
+    writer.writerow(EXPORT_HEADERS)
+    for d in data:
+        writer.writerow(_export_row(d))
 
     return Response(
         content=buf.getvalue(),
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="tallybridge_transactions.csv"'},
+    )
+
+
+@router.get("/transactions/export-json")
+async def export_transactions_json(
+    company_id: str | None = None,
+    db: AsyncSession = Depends(get_db),
+):
+    data = await _load_export_rows(company_id, db)
+    content = json.dumps(data, indent=2, default=str)
+    return Response(
+        content=content,
+        media_type="application/json",
+        headers={"Content-Disposition": 'attachment; filename="tallybridge_transactions.json"'},
+    )
+
+
+@router.get("/transactions/export-excel")
+async def export_transactions_excel(
+    company_id: str | None = None,
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Font, PatternFill
+    except ImportError:
+        return {
+            "success": False,
+            "data": None,
+            "error": {"code": "EXCEL_UNAVAILABLE", "message": "openpyxl is not installed."},
+            "request_id": str(uuid.uuid4()),
+        }
+
+    data = await _load_export_rows(company_id, db)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Transactions"
+    ws.append(EXPORT_HEADERS)
+    header_fill = PatternFill("solid", fgColor="0F766E")
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = header_fill
+    for d in data:
+        ws.append(_export_row(d))
+    for idx, header in enumerate(EXPORT_HEADERS, start=1):
+        ws.column_dimensions[ws.cell(row=1, column=idx).column_letter].width = max(12, len(header) + 2)
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="tallybridge_transactions.xlsx"'},
+    )
+
+
+@router.get("/transactions/export-pdf")
+async def export_transactions_pdf(
+    company_id: str | None = None,
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4, landscape
+        from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    except ImportError:
+        return {
+            "success": False,
+            "data": None,
+            "error": {"code": "PDF_UNAVAILABLE", "message": "reportlab is not installed."},
+            "request_id": str(uuid.uuid4()),
+        }
+
+    data = await _load_export_rows(company_id, db)
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf, pagesize=landscape(A4), leftMargin=24, rightMargin=24, topMargin=28, bottomMargin=28
+    )
+    styles = getSampleStyleSheet()
+    title_style = ParagraphStyle("ExportTitle", parent=styles["Title"], fontSize=15, spaceAfter=2)
+    meta_style = ParagraphStyle("ExportMeta", parent=styles["Normal"], fontSize=8, textColor=colors.grey)
+    head_style = ParagraphStyle(
+        "ExportHead", parent=styles["Normal"], fontSize=7.5, leading=9,
+        textColor=colors.white, fontName="Helvetica-Bold",
+    )
+    cell_style = ParagraphStyle("ExportCell", parent=styles["Normal"], fontSize=7, leading=9)
+
+    elements = [
+        Paragraph("TallyBridge &mdash; Transaction Export", title_style),
+        Paragraph(
+            f"Generated {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')} &middot; {len(data)} transaction(s)",
+            meta_style,
+        ),
+        Spacer(1, 10),
+    ]
+
+    pdf_columns = [(0, "Date"), (1, "Type"), (3, "Narration"), (6, "Debit"), (7, "Credit"), (9, "Ledger"), (11, "Status")]
+    table_data = [[Paragraph(label, head_style) for _, label in pdf_columns]]
+    for d in data:
+        row = _export_row(d)
+        table_data.append([Paragraph(str(row[i] if row[i] is not None else ""), cell_style) for i, _ in pdf_columns])
+
+    table = Table(table_data, repeatRows=1, colWidths=[55, 55, 330, 55, 55, 120, 55])
+    table.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f766e")),
+        ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#cbd5e1")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
+    ]))
+    elements.append(table)
+    doc.build(elements)
+
+    return Response(
+        content=buf.getvalue(),
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="tallybridge_transactions.pdf"'},
     )
 
 

@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, X, Trash2, Download, Send, ChevronDown, ChevronRight, ShieldCheck } from 'lucide-react'
+import { Check, X, Trash2, Download, Send, ChevronDown, ChevronRight, ShieldCheck, FileText, FileSpreadsheet, FileJson } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { clsx } from 'clsx'
 import { vouchersService, Voucher } from '../../services/vouchers'
@@ -12,6 +12,7 @@ export default function Vouchers() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [busy, setBusy] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
 
   const { data: vouchers = [], isLoading } = useQuery({
     queryKey: ['vouchers', activeCompany?.id],
@@ -84,6 +85,16 @@ export default function Vouchers() {
     }
   }
 
+  const handleExport = async (format: 'csv' | 'excel' | 'pdf' | 'json') => {
+    setExportOpen(false)
+    try {
+      await vouchersService.exportFile(format, activeCompany?.id)
+      toast.success(`Vouchers exported to ${format === 'excel' ? 'Excel' : format.toUpperCase()}`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Export failed')
+    }
+  }
+
   const handleDownloadXml = async () => {
     if (!activeCompany) return
     if (approvedIds.length === 0) {
@@ -146,6 +157,39 @@ export default function Vouchers() {
             <Download className="h-4 w-4" />
             Download XML ({approvedIds.length})
           </button>
+          <div className="relative">
+            <button
+              onClick={() => setExportOpen((v) => !v)}
+              disabled={vouchers.length === 0}
+              className="btn-secondary"
+            >
+              <Download className="h-4 w-4" />
+              Export
+              <ChevronDown className={clsx('h-3.5 w-3.5 transition-transform', exportOpen && 'rotate-180')} />
+            </button>
+            {exportOpen && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setExportOpen(false)} />
+                <div className="absolute right-0 z-20 mt-1 w-40 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+                  {([
+                    { fmt: 'csv', label: 'CSV', Icon: FileText },
+                    { fmt: 'excel', label: 'Excel', Icon: FileSpreadsheet },
+                    { fmt: 'pdf', label: 'PDF', Icon: FileText },
+                    { fmt: 'json', label: 'JSON', Icon: FileJson },
+                  ] as const).map(({ fmt, label, Icon }) => (
+                    <button
+                      key={fmt}
+                      onClick={() => handleExport(fmt)}
+                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                    >
+                      <Icon className="h-4 w-4 text-slate-400" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
           <button onClick={() => handleImportToTally(true)} disabled={busy || approvedIds.length === 0} className="btn-secondary">
             <ShieldCheck className="h-4 w-4" />
             Dry Run
