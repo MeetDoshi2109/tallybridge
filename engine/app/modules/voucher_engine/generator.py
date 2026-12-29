@@ -1,0 +1,115 @@
+"""
+Voucher generation engine.
+Converts a normalised Transaction into a balanced double-entry Voucher.
+A voucher MUST balance: total debit == total credit before export.
+"""
+import uuid
+import logging
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+
+from app.database.models import Voucher, VoucherEntry, Ledger, Transaction
+from app.modules.voucher_engine.type_detector import detect_voucher_type
+
+logger = logging.getLogger(__name__)
+
+
+class VoucherGenerator:
+
+    async def from_transaction(
+        self,
+        tx: Transaction,
+        company_id: str,
+        db: AsyncSession,
+    ) -> Voucher | None:
+        """
+        Build a double-entry voucher from a single transaction.
+        Uses the transaction's approved_ledger (or suggested_ledger as fallback).
+        """
+        ledger_name = tx.approved_ledger or tx.suggested_ledger or "Suspense Account"
+
+        # Resolve the bank/cash ledger from the company's ledger list
+        bank_ledger = await self._get_bank_ledger(company_id, db)
+        if not bank_ledger:
+            bank_ledger = "Bank Account"   # fallback name
+
+        amount_paise = tx.debit_paise if tx.debit_paise > 0 else tx.credit_paise
+        voucher_type = detect_voucher_type(tx)
+
+        # Build idempotency key
+        idem_key = f"vchr|{tx.idempotency_key}"
+
+        voucher = Voucher(
+            company_id       = company_id,
+            voucher_type     = voucher_type,
+            voucher_date     = tx.transaction_date,
+            narration        = tx.narration_cleaned or tx.narration,
+            source_type      = tx.source_type,
+            voucher_reference= tx.reference_number,
+            approval_status  = "PENDING",
+            import_status    = "PENDING",
+            idempotency_key  = idem_key,
+            confidence_score = tx.confidence_score,
+        )
+        db.add(voucher)
+        await db.flush()   # get voucher.id before adding entries
+
+        # Debit entry
+        debit_ledger  = ledger_name  if tx.debit_paise  > 0 else bank_ledger
+        credit_ledger = bank_ledger  if tx.debit_paise  > 0 else ledger_name
+
+        entry_dr = VoucherEntry(
+            voucher_id   = voucher.id,
+            ledger_id    = await self._get_or_create_ledger_id(debit_ledger, company_id, db),
+            ledger_name  = debit_ledger,
+            debit_paise  = amount_paise,
+            credit_paise = 0,
+        )
+        entry_cr = VoucherEntry(
+            voucher_id   = voucher.id,
+            ledger_id    = await self._get_or_create_ledger_id(credit_ledger, company_id, db),
+            ledger_name  = credit_ledger,
+            debit_paise  = 0,
+            credit_paise = amount_paise,
+        )
+        db.add(entry_dr)
+        db.add(entry_cr)
+
+        # Validate balance before returning
+        if not self._is_balanced(entry_dr, entry_cr):
+            logger.error("Voucher %s is unbalanced — discarding", voucher.id)
+            return None
+
+        return voucher
+
+    def _is_balanced(self, *entries) -> bool:
+        total_debit  = sum(e.debit_paise  for e in entries)
+        total_credit = sum(e.credit_paise for e in entries)
+        return total_debit == total_credit
+
+    async def _get_bank_ledger(self, company_id: str, db: AsyncSession) -> str | None:
+        result = await db.execute(
+            select(Ledger).where(
+                Ledger.company_id == company_id,
+                Ledger.parent_group.in_(["Bank Accounts", "Bank OD Account"]),
+            ).limit(1)
+        )
+        ledger = result.scalar_one_or_none()
+        return ledger.ledger_name if ledger else None
+
+    async def _get_or_create_ledger_id(
+        self, ledger_name: str, company_id: str, db: AsyncSession
+    ) -> str:
+        result = await db.execute(
+            select(Ledger).where(
+                Ledger.company_id == company_id,
+                Ledger.ledger_name == ledger_name,
+            )
+        )
+        existing = result.scalar_one_or_none()
+        if existing:
+            return existing.id
+        new_ledger = Ledger(company_id=company_id, ledger_name=ledger_name)
+        db.add(new_ledger)
+        await db.flush()
+        return new_ledger.id

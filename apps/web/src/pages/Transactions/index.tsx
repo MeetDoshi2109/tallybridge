@@ -1,0 +1,601 @@
+import { useState, useMemo } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Check, X, Trash2, Search, FilePlus2, Sparkles, Download, Eye, EyeOff, Layers, List, Zap } from 'lucide-react'
+import toast from 'react-hot-toast'
+import { clsx } from 'clsx'
+import { transactionsService, Transaction, PartyGroup } from '../../services/transactions'
+import { useAppStore } from '../../store/appStore'
+import { api } from '../../services/api'
+
+function statusBadge(status: string) {
+  return clsx('badge', {
+    'badge-yellow': status === 'PENDING',
+    'badge-green': status === 'APPROVED',
+    'badge-red': status === 'REJECTED',
+  })
+}
+
+function voucherBadge(vtype: string) {
+  if (vtype === 'Contra') return 'badge bg-amber-50 text-amber-700 ring-amber-600/20'
+  if (vtype === 'Receipt') return 'badge bg-emerald-50 text-emerald-700 ring-emerald-600/20'
+  if (vtype === 'Payment') return 'badge bg-blue-50 text-blue-700 ring-blue-600/20'
+  return 'badge badge-gray'
+}
+
+function modeBadge(mode: string) {
+  const m = (mode || 'OTHER').toUpperCase()
+  if (m === 'UPI') return 'badge bg-violet-50 text-violet-700 ring-violet-600/20'
+  if (m === 'NEFT' || m === 'RTGS' || m === 'IMPS') return 'badge bg-sky-50 text-sky-700 ring-sky-600/20'
+  if (m === 'ATM' || m === 'CASH') return 'badge bg-emerald-50 text-emerald-700 ring-emerald-600/20'
+  if (m === 'CHARGES' || m === 'TAX') return 'badge bg-rose-50 text-rose-700 ring-rose-600/20'
+  return 'badge badge-gray'
+}
+
+export default function Transactions() {
+  const { activeCompany } = useAppStore()
+  const queryClient = useQueryClient()
+  const [viewMode, setViewMode] = useState<'LIST' | 'GROUPED'>('LIST')
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState<string>('ALL')
+  const [voucherFilter, setVoucherFilter] = useState<string>('ALL')
+  const [minAmount, setMinAmount] = useState('')
+  const [maxAmount, setMaxAmount] = useState('')
+  const [sortBy, setSortBy] = useState<'DATE_DESC' | 'DATE_ASC' | 'AMT_DESC' | 'AMT_ASC' | 'LEDGER_ASC'>('DATE_DESC')
+  const [showRaw, setShowRaw] = useState(false)
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [bulkLedger, setBulkLedger] = useState('')
+  const [rememberRule, setRememberRule] = useState(true)
+  const [busy, setBusy] = useState(false)
+
+  const { data: transactions = [], isLoading } = useQuery({
+    queryKey: ['transactions', activeCompany?.id],
+    queryFn: () => transactionsService.list(activeCompany ? { company_id: activeCompany.id } : undefined),
+  })
+
+  const { data: groups = [], isLoading: loadingGroups } = useQuery<PartyGroup[]>({
+    queryKey: ['party-summary', activeCompany?.id],
+    queryFn: () => transactionsService.partySummary(activeCompany?.id),
+    enabled: viewMode === 'GROUPED',
+  })
+
+  const { data: ledgers = [] } = useQuery<{ id: string; ledger_name: string }[]>({
+    queryKey: ['ledgers', activeCompany?.id],
+    queryFn: () =>
+      api.get('/ledgers', { params: activeCompany ? { company_id: activeCompany.id } : undefined }).then((r) => r.data.data ?? []),
+  })
+
+  const filtered = useMemo(() => {
+    const min = minAmount.trim() ? Number(minAmount) : null
+    const max = maxAmount.trim() ? Number(maxAmount) : null
+
+    const rows = transactions.filter((t) => {
+      if (statusFilter !== 'ALL' && t.approval_status !== statusFilter) return false
+      if (voucherFilter !== 'ALL' && (t.voucher_type || 'Payment') !== voucherFilter) return false
+      const amt = Math.max(Number(t.debit_amount) || 0, Number(t.credit_amount) || 0)
+      if (min !== null && amt < min) return false
+      if (max !== null && amt > max) return false
+      if (search.trim()) {
+        const q = search.toLowerCase()
+        return (
+          (t.narration_cleaned ?? '').toLowerCase().includes(q) ||
+          t.narration.toLowerCase().includes(q) ||
+          (t.suggested_ledger ?? '').toLowerCase().includes(q) ||
+          (t.approved_ledger ?? '').toLowerCase().includes(q) ||
+          (t.voucher_type ?? '').toLowerCase().includes(q) ||
+          (t.payment_mode ?? '').toLowerCase().includes(q) ||
+          t.transaction_date.includes(q)
+        )
+      }
+      return true
+    })
+
+    return rows.sort((a, b) => {
+      const amtA = Math.max(Number(a.debit_amount) || 0, Number(a.credit_amount) || 0)
+      const amtB = Math.max(Number(b.debit_amount) || 0, Number(b.credit_amount) || 0)
+      if (sortBy === 'DATE_ASC') return a.transaction_date.localeCompare(b.transaction_date)
+      if (sortBy === 'AMT_DESC') return amtB - amtA
+      if (sortBy === 'AMT_ASC') return amtA - amtB
+      if (sortBy === 'LEDGER_ASC') {
+        return (a.approved_ledger || a.suggested_ledger || '').localeCompare(b.approved_ledger || b.suggested_ledger || '')
+      }
+      return b.transaction_date.localeCompare(a.transaction_date)
+    })
+  }, [transactions, search, statusFilter, voucherFilter, minAmount, maxAmount, sortBy])
+
+  const counts = useMemo(() => {
+    const c = { Payment: 0, Receipt: 0, Contra: 0 }
+    transactions.forEach((t) => {
+      if (t.voucher_type === 'Contra') c.Contra++
+      else if (t.voucher_type === 'Receipt') c.Receipt++
+      else c.Payment++
+    })
+    return c
+  }, [transactions])
+
+  const allSelected = filtered.length > 0 && filtered.every((t) => selected.has(t.transaction_id))
+
+  const toggleAll = () => {
+    if (allSelected) setSelected(new Set())
+    else setSelected(new Set(filtered.map((t) => t.transaction_id)))
+  }
+
+  const toggleOne = (id: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ['transactions'] })
+    queryClient.invalidateQueries({ queryKey: ['party-summary'] })
+    queryClient.invalidateQueries({ queryKey: ['ledgers'] })
+    queryClient.invalidateQueries({ queryKey: ['mappings'] })
+    queryClient.invalidateQueries({ queryKey: ['vouchers'] })
+    queryClient.invalidateQueries({ queryKey: ['engine-status'] })
+  }
+
+  const handleAutoClassify = async () => {
+    setBusy(true)
+    try {
+      const res = await transactionsService.autoClassify(activeCompany?.id, false)
+      toast.success(`Auto-classified ${res.updated} transaction(s) (${res.rules_applied} custom rules)`)
+      refresh()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Auto-classify failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleOneClickPipeline = async () => {
+    if (!activeCompany) {
+      toast.error('Select a company first')
+      return
+    }
+    setBusy(true)
+    try {
+      const ids = selected.size > 0 ? Array.from(selected) : undefined
+      const res = await transactionsService.approveAndGenerate(activeCompany.id, ids)
+      toast.success(
+        `Approved ${res.approved_count} & generated ${res.generated_count} balanced Tally voucher(s)!`
+      )
+      setSelected(new Set())
+      refresh()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Pipeline failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleExportCsv = async () => {
+    try {
+      await transactionsService.exportCsv(activeCompany?.id)
+      toast.success('Transactions exported to CSV')
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Export failed')
+    }
+  }
+
+  const handleStatus = async (tx: Transaction, status: 'APPROVED' | 'REJECTED') => {
+    try {
+      await transactionsService.update(tx.transaction_id, {
+        approval_status: status,
+        approved_ledger: tx.approved_ledger || tx.suggested_ledger || undefined,
+      })
+      toast.success(`Transaction ${status.toLowerCase()}`)
+      refresh()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Update failed')
+    }
+  }
+
+  const handleLedgerChange = async (tx: Transaction, ledgerName: string) => {
+    try {
+      await transactionsService.update(tx.transaction_id, { approved_ledger: ledgerName })
+      toast.success('Ledger updated')
+      refresh()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Update failed')
+    }
+  }
+
+  const handleGroupAssign = async (group: PartyGroup, ledgerName: string) => {
+    if (!ledgerName) return
+    try {
+      const res = await transactionsService.bulkAssignLedger(group.transaction_ids, ledgerName, {
+        companyId: activeCompany?.id,
+        rememberRule,
+        rulePattern: group.group_name.replace(/^(UPI|NEFT|IMPS|RTGS)\s+(Payment|Receipt)\s+(to|from)\s+/i, '').trim(),
+      })
+      toast.success(
+        `Assigned "${ledgerName}" to ${res.updated} entries${res.rule_created ? ' (rule saved!)' : ''}`
+      )
+      refresh()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Group assign failed')
+    }
+  }
+
+  const handleBulkAssign = async () => {
+    if (!bulkLedger || selected.size === 0) return
+    setBusy(true)
+    try {
+      await transactionsService.bulkAssignLedger(Array.from(selected), bulkLedger)
+      toast.success(`Assigned "${bulkLedger}" to ${selected.size} transaction(s)`)
+      setBulkLedger('')
+      refresh()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Bulk assign failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDelete = async (id: string) => {
+    try {
+      await transactionsService.remove(id)
+      selected.delete(id)
+      setSelected(new Set(selected))
+      toast.success('Transaction deleted')
+      refresh()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Delete failed')
+    }
+  }
+
+  const handleBulk = async (action: 'APPROVE' | 'REJECT') => {
+    if (selected.size === 0) return
+    setBusy(true)
+    try {
+      await transactionsService.bulkReview(Array.from(selected), action)
+      toast.success(`${selected.size} transaction(s) ${action === 'APPROVE' ? 'approved' : 'rejected'}`)
+      setSelected(new Set())
+      refresh()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Bulk action failed')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold text-slate-900">Transactions ({filtered.length})</h1>
+          <p className="text-sm text-slate-500">
+            Smart Contra ({counts.Contra}) · Payment ({counts.Payment}) · Receipt ({counts.Receipt}) auto-detection
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={handleAutoClassify} disabled={busy || transactions.length === 0} className="btn-secondary">
+            <Sparkles className="h-4 w-4 text-brand-600" />
+            Auto-Classify
+          </button>
+          <button onClick={handleExportCsv} disabled={transactions.length === 0} className="btn-secondary">
+            <Download className="h-4 w-4" />
+            Export CSV
+          </button>
+          <button onClick={handleOneClickPipeline} disabled={busy || transactions.length === 0} className="btn-primary">
+            <Zap className="h-4 w-4" />
+            {selected.size > 0 ? `Approve & Generate (${selected.size})` : '1-Click Approve & Generate'}
+          </button>
+        </div>
+      </div>
+
+      {/* View Switcher + Filters */}
+      <div className="card space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1">
+            <button
+              onClick={() => setViewMode('LIST')}
+              className={clsx(
+                'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+                viewMode === 'LIST' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              <List className="h-3.5 w-3.5" />
+              All Transactions
+            </button>
+            <button
+              onClick={() => setViewMode('GROUPED')}
+              className={clsx(
+                'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
+                viewMode === 'GROUPED' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              <Layers className="h-3.5 w-3.5" />
+              Group by Party / Bulk Clear
+            </button>
+          </div>
+
+          {viewMode === 'LIST' && (
+            <button
+              onClick={() => setShowRaw((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-brand-600"
+            >
+              {showRaw ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              {showRaw ? 'Hide raw narration' : 'Show raw bank narration'}
+            </button>
+          )}
+
+          {viewMode === 'GROUPED' && (
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+              <input
+                type="checkbox"
+                checked={rememberRule}
+                onChange={(e) => setRememberRule(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              Remember assignment as permanent rule
+            </label>
+          )}
+        </div>
+
+        {viewMode === 'LIST' && (
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-6">
+            <div className="relative lg:col-span-2">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Search narration, ledger, mode…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="input pl-9"
+              />
+            </div>
+            <select
+              value={voucherFilter}
+              onChange={(e) => setVoucherFilter(e.target.value)}
+              className="input"
+              aria-label="Voucher Type"
+            >
+              <option value="ALL">All Voucher Types</option>
+              <option value="Payment">Payment ({counts.Payment})</option>
+              <option value="Receipt">Receipt ({counts.Receipt})</option>
+              <option value="Contra">Contra ({counts.Contra})</option>
+            </select>
+            <input
+              type="number"
+              placeholder="Min ₹"
+              value={minAmount}
+              onChange={(e) => setMinAmount(e.target.value)}
+              className="input"
+            />
+            <input
+              type="number"
+              placeholder="Max ₹"
+              value={maxAmount}
+              onChange={(e) => setMaxAmount(e.target.value)}
+              className="input"
+            />
+            <select value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} className="input">
+              <option value="DATE_DESC">Date: Newest</option>
+              <option value="DATE_ASC">Date: Oldest</option>
+              <option value="AMT_DESC">Amount: High → Low</option>
+              <option value="AMT_ASC">Amount: Low → High</option>
+              <option value="LEDGER_ASC">Ledger: A → Z</option>
+            </select>
+          </div>
+        )}
+
+        {viewMode === 'LIST' && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1">
+              {['ALL', 'PENDING', 'APPROVED', 'REJECTED'].map((s) => (
+                <button
+                  key={s}
+                  onClick={() => setStatusFilter(s)}
+                  className={clsx(
+                    'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
+                    statusFilter === s
+                      ? 'bg-brand-600 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  )}
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
+
+            {selected.size > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-semibold text-slate-700">{selected.size} selected</span>
+                <button onClick={() => handleBulk('APPROVE')} disabled={busy} className="btn-secondary px-3 py-1.5 text-xs">
+                  <Check className="h-3.5 w-3.5 text-emerald-600" /> Approve
+                </button>
+                <button onClick={() => handleBulk('REJECT')} disabled={busy} className="btn-secondary px-3 py-1.5 text-xs">
+                  <X className="h-3.5 w-3.5 text-red-600" /> Reject
+                </button>
+                <select
+                  value={bulkLedger}
+                  onChange={(e) => setBulkLedger(e.target.value)}
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+                >
+                  <option value="">Assign ledger…</option>
+                  {ledgers.map((l) => (
+                    <option key={l.id} value={l.ledger_name}>{l.ledger_name}</option>
+                  ))}
+                </select>
+                <button onClick={handleBulkAssign} disabled={busy || !bulkLedger} className="btn-primary px-3 py-1.5 text-xs">
+                  <FilePlus2 className="h-3.5 w-3.5" /> Apply
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* GROUPED VIEW (FastInflow Bulk Suspense Clearing) */}
+      {viewMode === 'GROUPED' && (
+        <div className="card overflow-hidden p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50">
+                <tr>
+                  {['Party / Simple Narration', 'Entries', 'Voucher Type', 'Total Debit', 'Total Credit', 'Assigned Ledger (Apply to All)'].map((h) => (
+                    <th key={h} className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loadingGroups && (
+                  <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">Grouping transactions…</td></tr>
+                )}
+                {!loadingGroups && groups.map((g) => (
+                  <tr key={g.group_name} className="hover:bg-slate-50">
+                    <td className="px-4 py-3 font-medium text-slate-800">{g.group_name}</td>
+                    <td className="px-4 py-3">
+                      <span className="badge badge-blue">{g.count} txns</span>
+                    </td>
+                    <td className="px-4 py-3">
+                      <span className={voucherBadge(g.voucher_type)}>{g.voucher_type}</span>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-rose-600">
+                      {g.total_debit !== '0.00' ? `₹${Number(g.total_debit).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-emerald-600">
+                      {g.total_credit !== '0.00' ? `₹${Number(g.total_credit).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
+                    </td>
+                    <td className="px-4 py-3">
+                      <select
+                        value={g.suggested_ledger}
+                        onChange={(e) => handleGroupAssign(g, e.target.value)}
+                        className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-brand-500 focus:outline-none"
+                      >
+                        {!ledgers.some((l) => l.ledger_name === g.suggested_ledger) && (
+                          <option value={g.suggested_ledger}>{g.suggested_ledger}</option>
+                        )}
+                        {ledgers.map((l) => (
+                          <option key={l.id} value={l.ledger_name}>{l.ledger_name}</option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* LIST VIEW */}
+      {viewMode === 'LIST' && (
+        <div className="card overflow-hidden p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50">
+                <tr>
+                  <th className="w-10 px-4 py-3">
+                    <input type="checkbox" checked={allSelected} onChange={toggleAll} className="rounded border-slate-300" />
+                  </th>
+                  {['Date', 'Type', 'Mode', 'Narration', 'Debit', 'Credit', 'Ledger', 'Status', 'Actions'].map((h) => (
+                    <th key={h} className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {isLoading && (
+                  <tr><td colSpan={10} className="px-4 py-8 text-center text-slate-400">Loading…</td></tr>
+                )}
+                {!isLoading && filtered.length === 0 && (
+                  <tr><td colSpan={10} className="px-4 py-8 text-center text-slate-400">No transactions match your filters.</td></tr>
+                )}
+                {filtered.map((t) => {
+                  const currentLedger = t.approved_ledger || t.suggested_ledger || ''
+                  const simpleText = t.narration_cleaned || t.narration
+                  return (
+                    <tr key={t.transaction_id} className="hover:bg-slate-50">
+                      <td className="px-4 py-3">
+                        <input
+                          type="checkbox"
+                          checked={selected.has(t.transaction_id)}
+                          onChange={() => toggleOne(t.transaction_id)}
+                          className="rounded border-slate-300"
+                        />
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-slate-700">{t.transaction_date}</td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <span className={voucherBadge(t.voucher_type)}>{t.voucher_type}</span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <span className={modeBadge(t.payment_mode)}>{t.payment_mode || 'OTHER'}</span>
+                      </td>
+                      <td className="max-w-sm px-4 py-3" title={t.narration}>
+                        <p className="truncate font-medium text-slate-800">{simpleText}</p>
+                        {showRaw && t.narration !== simpleText && (
+                          <p className="mt-0.5 truncate font-mono text-[11px] text-slate-400">{t.narration}</p>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-rose-600">
+                        {t.debit_amount !== '0.00' ? `₹${Number(t.debit_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-emerald-600">
+                        {t.credit_amount !== '0.00' ? `₹${Number(t.credit_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
+                      </td>
+                      <td className="px-4 py-3">
+                        <select
+                          value={currentLedger}
+                          onChange={(e) => handleLedgerChange(t, e.target.value)}
+                          className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-brand-500 focus:outline-none"
+                        >
+                          <option value="">Select ledger…</option>
+                          {currentLedger && !ledgers.some((l) => l.ledger_name === currentLedger) && (
+                            <option value={currentLedger}>{currentLedger}</option>
+                          )}
+                          {ledgers.map((l) => (
+                            <option key={l.id} value={l.ledger_name}>{l.ledger_name}</option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={statusBadge(t.approval_status)}>{t.approval_status}</span>
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3">
+                        <div className="flex items-center gap-1">
+                          {t.approval_status !== 'APPROVED' && (
+                            <button
+                              onClick={() => handleStatus(t, 'APPROVED')}
+                              className="rounded p-1 text-emerald-600 hover:bg-emerald-50"
+                              title="Approve"
+                            >
+                              <Check className="h-4 w-4" />
+                            </button>
+                          )}
+                          {t.approval_status !== 'REJECTED' && (
+                            <button
+                              onClick={() => handleStatus(t, 'REJECTED')}
+                              className="rounded p-1 text-amber-600 hover:bg-amber-50"
+                              title="Reject"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          )}
+                          <button
+                            onClick={() => handleDelete(t.transaction_id)}
+                            className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            title="Delete"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

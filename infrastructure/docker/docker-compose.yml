@@ -1,0 +1,15 @@
+version: "3.9"
+
+services:
+  cloud-api:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/cloud-api.Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - CLOUD_ENV=production
+    restart: unless-stopped
+
+  # Note: the engine runs locally bundled with the Electron app.
+  # This compose file is for cloud/CI environments only.

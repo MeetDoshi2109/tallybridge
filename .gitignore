@@ -1,0 +1,65 @@
+# Node / Electron
+node_modules/
+dist/
+dist-electron/
+build/
+.vite/
+*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+.eggs/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# SQLite databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/
+*.suo
+*.user
+
+# Electron build artefacts
+out/
+release/
+
+# Uploaded files (runtime data)
+engine/uploads/
+engine/temp/
+
+# Alembic versions (keep structure, ignore generated)
+# engine/app/database/migrations/versions/
+
+# Distribution / packaging
+*.egg
+MANIFEST
