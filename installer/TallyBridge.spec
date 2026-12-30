@@ -13,9 +13,10 @@ REPO = ROOT.parent                       # repo root
 EXCLUDE_DIRS = {
     "venv", "__pycache__", "uploads", "temp", "node_modules", "tests",
     ".pytest_cache", ".mypy_cache", ".ruff_cache", ".git", ".buildvenv",
-    "build", "release", "dist",
+    "build", "release", "dist", "logs",
 }
-EXCLUDE_SUFFIX = (".pyc", ".pyo", ".db", ".log")
+# ".env" is excluded so a developer's own settings are never baked into the exe.
+EXCLUDE_SUFFIX = (".pyc", ".pyo", ".db", ".log", ".env")
 
 
 def collect(root: Path, prefix: str):

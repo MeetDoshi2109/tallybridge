@@ -341,11 +341,12 @@ def create_shortcuts(install_dir: Path, venv_python: Path, icon: Path | None, lo
 
 # --------------------------------------------------------------------------- install steps
 
-def install(install_dir: Path, log, progress, status) -> None:
-    src = source_root()
+def install(install_dir: Path, log, progress, status, allow_github: bool = True) -> None:
+    bundled = source_root()
 
     # Always work with an absolute path so shortcuts never end up relative.
     install_dir = normalize_install_dir(str(install_dir))
+    updating = is_installed(install_dir)
 
     # 1. Python -------------------------------------------------------------
     status("Checking for Python...")
@@ -365,22 +366,47 @@ def install(install_dir: Path, log, progress, status) -> None:
         )
     log(f"Using Python: {' '.join(py)}")
 
-    # 2. Copy application files --------------------------------------------
-    status("Copying application files...")
-    progress(15)
-    log(f"Installing into: {install_dir}")
-    engine_dst = install_dir / "engine"
-    copy_tree(src / "engine", engine_dst, log)
-    copy_tree(src / "apps" / "web" / "dist", install_dir / "apps" / "web" / "dist", log)
+    # 2. Fetch + copy application files ------------------------------------
+    status("Getting the latest version...")
+    progress(12)
+    code_src = resolve_code_source(bundled, log, allow_github)
 
-    launcher_src = src / "installer" / "launcher.py"
+    status("Copying application files...")
+    progress(20)
+    log(f"{'Updating' if updating else 'Installing'} into: {install_dir}")
+    if updating:
+        log("Your database, settings and uploaded files are kept.")
+
+    engine_dst = install_dir / "engine"
+    copy_tree(code_src / "engine", engine_dst, log)
+
+    # The built web frontend is not stored in the repository, so it always comes
+    # from this installer's own build (produced from the same commit).
+    dist_src = code_src / "apps" / "web" / "dist"
+    if not dist_src.exists():
+        dist_src = bundled / "apps" / "web" / "dist"
+    copy_tree(dist_src, install_dir / "apps" / "web" / "dist", log)
+
+    def first_existing(*paths: Path) -> Path | None:
+        for p in paths:
+            if p.exists():
+                return p
+        return None
+
+    launcher_src = first_existing(
+        code_src / "installer" / "launcher.py",
+        bundled / "installer" / "launcher.py",
+    )
     (install_dir / "installer").mkdir(parents=True, exist_ok=True)
-    if launcher_src.exists():
+    if launcher_src is not None:
         shutil.copy2(launcher_src, install_dir / "installer" / "launcher.py")
 
+    icon_src = first_existing(
+        bundled / "installer" / "assets" / "tallybridge.ico",
+        code_src / "installer" / "assets" / "tallybridge.ico",
+    )
     icon_dst = install_dir / "assets" / "tallybridge.ico"
-    icon_src = src / "installer" / "assets" / "tallybridge.ico"
-    if icon_src.exists():
+    if icon_src is not None:
         icon_dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(icon_src, icon_dst)
     else:
@@ -389,14 +415,19 @@ def install(install_dir: Path, log, progress, status) -> None:
     (engine_dst / "uploads").mkdir(exist_ok=True)
     (engine_dst / "temp").mkdir(exist_ok=True)
 
+    # Keep the user's settings; only create .env from the template when missing.
     env_file = engine_dst / ".env"
     if not env_file.exists() and (engine_dst / ".env.example").exists():
         shutil.copy2(engine_dst / ".env.example", env_file)
         log("Created engine/.env from template.")
 
+    # The downloaded copy is no longer needed once the files are in place.
+    if code_src != bundled:
+        shutil.rmtree(code_src.parent, ignore_errors=True)
+
     # 3. Virtual environment ------------------------------------------------
     status("Creating the virtual environment...")
-    progress(30)
+    progress(35)
     venv_dir = engine_dst / "venv"
     venv_python = venv_dir / "Scripts" / "python.exe"
     if venv_python.exists():
@@ -450,13 +481,17 @@ def install(install_dir: Path, log, progress, status) -> None:
     progress(100)
     status("Finished")
     log("")
-    log("TallyBridge is installed and ready to use.")
+    if updating:
+        log("TallyBridge has been updated to the latest version.")
+        log("Your data was left untouched.")
+    else:
+        log("TallyBridge is installed and ready to use.")
     log("Open it any time from the TallyBridge shortcut on your Desktop.")
 
 
 # --------------------------------------------------------------------------- GUI
 
-def build_gui(initial_dir: Path) -> None:
+def build_gui(initial_dir: Path, allow_github: bool = True) -> None:
     import tkinter as tk
     from tkinter import ttk, messagebox, scrolledtext
 
@@ -476,8 +511,9 @@ def build_gui(initial_dir: Path) -> None:
         header, text=f"{APP_NAME} Setup", bg="#0b1120", fg="white",
         font=("Segoe UI", 16, "bold"),
     ).pack(anchor="w", padx=18, pady=(16, 0))
+    subtitle_var = tk.StringVar()
     tk.Label(
-        header, text="Installs the local TallyBridge web app and adds a desktop shortcut.",
+        header, textvariable=subtitle_var,
         bg="#0b1120", fg="#94a3b8", font=("Segoe UI", 9),
     ).pack(anchor="w", padx=18, pady=(2, 16))
 
@@ -543,7 +579,7 @@ def build_gui(initial_dir: Path) -> None:
 
     def worker() -> None:
         try:
-            install(Path(install_dir.get()), log, progress, status)
+            install(Path(install_dir.get()), log, progress, status, allow_github=allow_github)
         except FriendlyError as exc:
             messages.put(("error", (exc.title, exc.message, exc.details)))
         except Exception as exc:  # noqa: BLE001
@@ -634,6 +670,21 @@ def build_gui(initial_dir: Path) -> None:
     install_button.pack(side="right")
     ttk.Button(footer, text="Close", command=root.destroy).pack(side="right", padx=(0, 8))
 
+    def refresh_mode(*_args) -> None:
+        """Switch the whole window between Install and Update wording."""
+        exists = is_installed(normalize_install_dir(install_dir.get()))
+        install_button.configure(text="Update" if exists else "Install")
+        subtitle_var.set(
+            "Updates the existing TallyBridge at this location to the latest version."
+            if exists else
+            "Installs the local TallyBridge web app and adds a desktop shortcut."
+        )
+        if not state["busy"]:
+            status_var.set("Ready to update." if exists else "Ready to install.")
+
+    install_dir.trace_add("write", refresh_mode)
+    refresh_mode()
+
     root.after(80, poll)
     root.mainloop()
 
@@ -641,13 +692,14 @@ def build_gui(initial_dir: Path) -> None:
 def main() -> int:
     install_dir = default_install_dir()
     argv = sys.argv[1:]
+    allow_github = not ("--offline" in argv or "--no-github" in argv)
     if "--dir" in argv:
         try:
             install_dir = Path(argv[argv.index("--dir") + 1]).expanduser()
         except IndexError:
             pass
 
-    build_gui(install_dir)
+    build_gui(install_dir, allow_github=allow_github)
     return 0
 
 

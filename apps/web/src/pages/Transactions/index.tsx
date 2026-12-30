@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, X, Trash2, Search, FilePlus2, Sparkles, Download, Eye, EyeOff, Layers, List, Zap, ChevronDown, FileText, FileSpreadsheet, FileJson } from 'lucide-react'
+import { Check, X, Trash2, Search, FilePlus2, Sparkles, Download, Eye, EyeOff, Layers, List, Zap, ChevronDown, FileText, FileSpreadsheet, FileJson, Loader2, Info, RefreshCw } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { clsx } from 'clsx'
 import { transactionsService, Transaction, PartyGroup } from '../../services/transactions'
@@ -32,6 +32,28 @@ function modeBadge(mode: string) {
   return 'badge badge-gray'
 }
 
+// Sentinel value used by the group dropdown to open the "create ledger" dialog.
+const CREATE_NEW_LEDGER = '__create_new_ledger__'
+
+// Full set of Tally parent groups a ledger can be created under.
+const PARENT_GROUPS = [
+  'Bank Accounts',
+  'Cash-in-Hand',
+  'Indirect Expenses',
+  'Direct Expenses',
+  'Indirect Incomes',
+  'Direct Incomes',
+  'Sales Accounts',
+  'Purchase Accounts',
+  'Sundry Creditors',
+  'Sundry Debtors',
+  'Suspense A/c',
+]
+
+function rulePatternFor(groupName: string): string {
+  return groupName.replace(/^(UPI|NEFT|IMPS|RTGS)\s+(Payment|Receipt)\s+(to|from)\s+/i, '').trim()
+}
+
 export default function Transactions() {
   const { activeCompany } = useAppStore()
   const queryClient = useQueryClient()
@@ -48,6 +70,11 @@ export default function Transactions() {
   const [rememberRule, setRememberRule] = useState(true)
   const [busy, setBusy] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
+  const [createForGroup, setCreateForGroup] = useState<PartyGroup | null>(null)
+  const [newLedgerName, setNewLedgerName] = useState('')
+  const [newLedgerGroup, setNewLedgerGroup] = useState('Sundry Debtors')
+  const [creating, setCreating] = useState(false)
+  const [syncing, setSyncing] = useState(false)
 
   const { data: transactions = [], isLoading } = useQuery({
     queryKey: ['transactions', activeCompany?.id],
@@ -139,6 +166,33 @@ export default function Transactions() {
     queryClient.invalidateQueries({ queryKey: ['engine-status'] })
   }
 
+  const handleSyncLedgers = async () => {
+    if (!activeCompany) {
+      toast.error('Select a company first')
+      return
+    }
+    setSyncing(true)
+    try {
+      const res = await api.post('/ledgers/sync', {
+        company_id: activeCompany.id,
+        tally_version: activeCompany.tally_version,
+      })
+      if (res.data.success === false) {
+        toast.error(res.data.error?.message || 'Could not fetch ledgers from Tally')
+        return
+      }
+      const data = res.data.data
+      toast.success(
+        `Synced ${data?.total ?? 0} ledger(s) from Tally${data?.created ? ` (${data.created} new)` : ''}`
+      )
+      refresh()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Ledger sync failed')
+    } finally {
+      setSyncing(false)
+    }
+  }
+
   const handleAutoClassify = async () => {
     setBusy(true)
     try {
@@ -212,7 +266,7 @@ export default function Transactions() {
       const res = await transactionsService.bulkAssignLedger(group.transaction_ids, ledgerName, {
         companyId: activeCompany?.id,
         rememberRule,
-        rulePattern: group.group_name.replace(/^(UPI|NEFT|IMPS|RTGS)\s+(Payment|Receipt)\s+(to|from)\s+/i, '').trim(),
+        rulePattern: rulePatternFor(group.group_name),
       })
       toast.success(
         `Assigned "${ledgerName}" to ${res.updated} entries${res.rule_created ? ' (rule saved!)' : ''}`
@@ -220,6 +274,50 @@ export default function Transactions() {
       refresh()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Group assign failed')
+    }
+  }
+
+  const openCreateLedger = (group: PartyGroup) => {
+    setCreateForGroup(group)
+    setNewLedgerName(group.group_name || '')
+    setNewLedgerGroup(group.voucher_type === 'Receipt' ? 'Sundry Debtors' : 'Sundry Creditors')
+  }
+
+  const handleCreateLedgerAndAssign = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const group = createForGroup
+    const name = newLedgerName.trim()
+    if (!activeCompany || !group) return
+    if (!name) {
+      toast.error('Ledger name is required')
+      return
+    }
+    if (ledgers.some((l) => l.ledger_name.toLowerCase() === name.toLowerCase())) {
+      toast.error(`A ledger named "${name}" already exists. Pick it from the list instead.`)
+      return
+    }
+    setCreating(true)
+    try {
+      await api.post('/ledgers', {
+        company_id: activeCompany.id,
+        ledger_name: name,
+        parent_group: newLedgerGroup,
+      })
+      const res = await transactionsService.bulkAssignLedger(group.transaction_ids, name, {
+        companyId: activeCompany.id,
+        rememberRule,
+        rulePattern: rulePatternFor(group.group_name),
+      })
+      toast.success(
+        `Created "${name}" (${newLedgerGroup}) and assigned it to ${res.updated} entries${res.rule_created ? ' (rule saved!)' : ''}`
+      )
+      setCreateForGroup(null)
+      setNewLedgerName('')
+      refresh()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to create ledger')
+    } finally {
+      setCreating(false)
     }
   }
 
@@ -356,15 +454,26 @@ export default function Transactions() {
           )}
 
           {viewMode === 'GROUPED' && (
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
-              <input
-                type="checkbox"
-                checked={rememberRule}
-                onChange={(e) => setRememberRule(e.target.checked)}
-                className="rounded border-slate-300"
-              />
-              Remember assignment as permanent rule
-            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                onClick={handleSyncLedgers}
+                disabled={syncing || !activeCompany}
+                className="btn-secondary btn-sm"
+                title="Fetch every ledger from the open Tally company and list them for assignment"
+              >
+                {syncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                Sync ledgers from Tally
+              </button>
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={rememberRule}
+                  onChange={(e) => setRememberRule(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                Remember assignment as permanent rule
+              </label>
+            </div>
           )}
         </div>
 
@@ -508,8 +617,12 @@ export default function Transactions() {
                     <td>
                       <select
                         value={g.suggested_ledger}
-                        onChange={(e) => handleGroupAssign(g, e.target.value)}
+                        onChange={(e) => {
+                          if (e.target.value === CREATE_NEW_LEDGER) openCreateLedger(g)
+                          else handleGroupAssign(g, e.target.value)
+                        }}
                         className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-brand-500 focus:outline-none"
+                        aria-label="Assign ledger to all entries in this group"
                       >
                         {!ledgers.some((l) => l.ledger_name === g.suggested_ledger) && (
                           <option value={g.suggested_ledger}>{g.suggested_ledger}</option>
@@ -517,6 +630,7 @@ export default function Transactions() {
                         {ledgers.map((l) => (
                           <option key={l.id} value={l.ledger_name}>{l.ledger_name}</option>
                         ))}
+                        <option value={CREATE_NEW_LEDGER}>+ Create new ledger &amp; assign all…</option>
                       </select>
                     </td>
                   </tr>
@@ -657,6 +771,81 @@ export default function Transactions() {
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* CREATE LEDGER & ASSIGN ALL MODAL */}
+      {createForGroup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="absolute inset-0 bg-slate-950/50 backdrop-blur-sm"
+            onClick={() => { if (!creating) setCreateForGroup(null) }}
+          />
+          <div className="relative z-10 w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-pop">
+            <div className="flex items-start justify-between gap-4 border-b border-slate-100 px-5 py-4">
+              <div>
+                <h2 className="section-title">Create a new ledger &amp; assign all</h2>
+                <p className="section-subtitle mt-0.5">
+                  Applies to all {createForGroup.count} {createForGroup.count === 1 ? 'entry' : 'entries'} in "{createForGroup.group_name}".
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateForGroup(null)}
+                disabled={creating}
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
+                aria-label="Close"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleCreateLedgerAndAssign} className="space-y-4 px-5 py-4">
+              <div>
+                <label htmlFor="new-ledger-name" className="label">Ledger name</label>
+                <input
+                  id="new-ledger-name"
+                  type="text"
+                  value={newLedgerName}
+                  onChange={(e) => setNewLedgerName(e.target.value)}
+                  placeholder="e.g. Amazon Seller"
+                  className="input"
+                  autoFocus
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor="new-ledger-group" className="label">Parent group (under)</label>
+                <select
+                  id="new-ledger-group"
+                  value={newLedgerGroup}
+                  onChange={(e) => setNewLedgerGroup(e.target.value)}
+                  className="input"
+                >
+                  {PARENT_GROUPS.map((g) => (
+                    <option key={g} value={g}>{g}</option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex items-start gap-2 rounded-xl bg-brand-50/60 px-3 py-2.5 text-xs text-brand-700">
+                <Info className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
+                <span>A Tally ledger needs both a name and a parent group. The new ledger is created first, then applied to every entry in this group.</span>
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setCreateForGroup(null)}
+                  disabled={creating}
+                  className="btn-secondary"
+                >
+                  Cancel
+                </button>
+                <button type="submit" disabled={creating} className="btn-primary">
+                  {creating ? <Loader2 className="h-4 w-4 animate-spin" /> : <FilePlus2 className="h-4 w-4" />}
+                  Create &amp; Assign All
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

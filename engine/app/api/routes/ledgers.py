@@ -15,8 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 
 from app.api.dependencies import get_db, require_auth
-from app.database.models import Ledger, LedgerMapping, VoucherEntry
-from app.core.exceptions import NotFoundError, ValidationError
+from app.database.models import Ledger, LedgerMapping, VoucherEntry, Company
+from app.core.exceptions import NotFoundError, ValidationError, TallyConnectionError
 
 router = APIRouter(tags=["ledgers"], dependencies=[Depends(require_auth)])
 
@@ -97,16 +97,98 @@ async def delete_ledger(ledger_id: str, db: AsyncSession = Depends(get_db)):
 
 @router.post("/ledgers/sync")
 async def sync_ledgers(body: dict, db: AsyncSession = Depends(get_db)):
-    """Fetch ledgers from Tally and upsert into local DB."""
-    from app.integrations.tally.detector import TallyDetector
+    """Fetch every ledger from the open Tally company and upsert them locally.
+
+    This is what lets the UI offer the *real* Tally ledger chart when assigning,
+    instead of only the ledgers TallyBridge happens to know about. Returns the
+    full ledger list so the caller can use it immediately.
+    """
     from app.config import settings
 
-    detector = TallyDetector(settings.tally_host, settings.tally_port)
-    info = await detector.detect()
-    if not info:
-        return {"success": False, "data": None, "error": {"code": "TALLY_NOT_RUNNING", "message": "Tally not running."}, "request_id": str(uuid.uuid4())}
+    company_id = body.get("company_id")
+    if not company_id:
+        raise ValidationError("Select a company before syncing ledgers from Tally.")
 
-    return _ok({"message": "Ledger sync queued.", "tally_info": info})
+    company = (await db.execute(select(Company).where(Company.id == company_id))).scalar_one_or_none()
+    if not company:
+        raise NotFoundError("Company", company_id)
+
+    tally_version = body.get("tally_version") or company.tally_version or "PRIME"
+    host = body.get("host") or settings.tally_host
+    port = int(body.get("port") or settings.tally_port)
+
+    if tally_version == "ERP9":
+        from app.integrations.tally.erp9.xml_adapter import TallyERP9XMLAdapter
+        adapter = TallyERP9XMLAdapter(host, port)
+    else:
+        from app.integrations.tally.prime.xml_adapter import TallyPrimeXMLAdapter
+        adapter = TallyPrimeXMLAdapter(host, port)
+
+    try:
+        tally_ledgers = await adapter.get_ledgers(company.company_name)
+    except Exception as exc:  # noqa: BLE001
+        raise TallyConnectionError(
+            f"Could not fetch ledgers from Tally at {host}:{port}. Make sure Tally is running "
+            "with this company open and the XML/HTTP port enabled "
+            "(F1 → Settings → Advanced Configuration), then try again."
+        ) from exc
+
+    if not tally_ledgers:
+        return {
+            "success": False,
+            "data": None,
+            "error": {
+                "code": "NO_LEDGERS",
+                "message": (
+                    f"Tally returned no ledgers for '{company.company_name}'. Make sure that exact "
+                    "company is open in Tally, then try again."
+                ),
+            },
+            "request_id": str(uuid.uuid4()),
+        }
+
+    # Case-insensitive name match so a re-sync updates existing ledgers instead of
+    # creating duplicates of ones TallyBridge already knows.
+    existing = {
+        (l.ledger_name or "").strip().lower(): l
+        for l in (await db.execute(select(Ledger).where(Ledger.company_id == company_id))).scalars().all()
+    }
+    created = updated = 0
+    for item in tally_ledgers:
+        name = (item.get("ledger_name") or "").strip()
+        if not name:
+            continue
+        parent = (item.get("parent_group") or "").strip()
+        key = name.lower()
+        ledger = existing.get(key)
+        if ledger is None:
+            ledger = Ledger(company_id=company_id, ledger_name=name, parent_group=parent)
+            db.add(ledger)
+            existing[key] = ledger
+            created += 1
+        elif parent and ledger.parent_group != parent:
+            ledger.parent_group = parent
+            updated += 1
+
+    await db.commit()
+
+    rows = (await db.execute(
+        select(Ledger).where(Ledger.company_id == company_id).order_by(Ledger.ledger_name.asc())
+    )).scalars().all()
+    return _ok({
+        "ledgers": [
+            {
+                "id": l.id,
+                "company_id": l.company_id,
+                "ledger_name": l.ledger_name,
+                "parent_group": l.parent_group or "",
+            }
+            for l in rows
+        ],
+        "total": len(rows),
+        "created": created,
+        "updated": updated,
+    })
 
 
 @router.get("/mappings")
