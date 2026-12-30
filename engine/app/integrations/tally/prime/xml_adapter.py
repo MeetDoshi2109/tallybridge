@@ -48,6 +48,13 @@ class TallyPrimeXMLAdapter(TallyAdapter):
         resp = await self._conn.post_xml(xml)
         return self._handler.parse_import_response(resp)
 
+    async def delete_vouchers(self, vouchers: list, company_name: str | None = None) -> dict:
+        if not vouchers:
+            return {}
+        xml = templates.voucher_delete_xml(vouchers, company_name=company_name)
+        resp = await self._conn.post_xml(xml)
+        return self._handler.parse_import_response(resp)
+
     async def parse_response(self, response_text: str) -> dict:
         return self._handler.parse_import_response(response_text)
 

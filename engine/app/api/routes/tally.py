@@ -196,7 +196,13 @@ async def import_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
     elif company_id:
         stmt = stmt.where(Voucher.company_id == company_id)
     result = await db.execute(stmt)
-    vouchers = result.unique().scalars().all()
+    matched = result.unique().scalars().all()
+
+    # Skip anything already accepted by Tally so a retried / resumed push can
+    # never post the same voucher twice. This is what makes a restart after
+    # navigating away safe: only not-yet-imported vouchers are re-sent.
+    vouchers = [v for v in matched if v.import_status != "IMPORTED"]
+    skipped_count = len(matched) - len(vouchers)
 
     # Resolve the target company name so the import hits the right company in Tally
     # (sends <SVCURRENTCOMPANY>, and spans the batch dates via <SVFROMDATE>/<SVTODATE>).
@@ -315,9 +321,86 @@ async def import_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
         "import_batch_id": batch_id,
         "status": "DRY_RUN_COMPLETE" if dry_run else "COMPLETE",
         "submitted_count": len(vouchers),
+        "skipped_count": skipped_count,
         "imported_count": imported,
         "failed_count": failed,
         "errors": errors,
+    })
+
+
+@router.post("/tally/revert")
+async def revert_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
+    """Undo a push: ask Tally to remove the given vouchers and reset their local
+    status back to PENDING so they can be reviewed or corrected and re-pushed.
+
+    Vouchers are pushed with a stable <REMOTEID> (our voucher id), so Tally can
+    locate the exact entry to remove — leaving no stray entry that a later push
+    would then duplicate.
+    """
+    tally_version = body.get("tally_version", "PRIME")
+    voucher_ids   = body.get("voucher_ids", [])
+    company_id    = body.get("company_id")
+    host          = body.get("host") or settings.tally_host
+    port          = int(body.get("port") or settings.tally_port)
+
+    if tally_version == "PRIME":
+        from app.integrations.tally.prime.xml_adapter import TallyPrimeXMLAdapter
+        adapter = TallyPrimeXMLAdapter(host, port)
+    else:
+        from app.integrations.tally.erp9.xml_adapter import TallyERP9XMLAdapter
+        adapter = TallyERP9XMLAdapter(host, port)
+
+    stmt = select(Voucher)
+    if voucher_ids:
+        stmt = stmt.where(Voucher.id.in_(voucher_ids))
+    elif company_id:
+        stmt = stmt.where(Voucher.company_id == company_id, Voucher.import_status == "IMPORTED")
+    else:
+        stmt = stmt.where(Voucher.import_status == "IMPORTED")
+    result = await db.execute(stmt)
+    vouchers = result.unique().scalars().all()
+
+    company_name = None
+    target_company_id = company_id or (vouchers[0].company_id if vouchers else None)
+    if target_company_id:
+        company = (await db.execute(select(Company).where(Company.id == target_company_id))).scalar_one_or_none()
+        company_name = company.company_name if company else None
+
+    reverted = 0
+    failed   = 0
+    errors: list[str] = []
+    tally_down = False
+
+    for v in vouchers:
+        ok = False
+        if not tally_down:
+            try:
+                response = await adapter.delete_vouchers([v], company_name=company_name)
+                ok = bool(response.get("success"))
+            except Exception:
+                tally_down = True
+                errors.append(
+                    "Could not reach Tally to remove the entries. Make sure Tally is running with "
+                    "the company open and the XML/HTTP port enabled, then try again."
+                )
+
+        # Release the local "imported" marker so the voucher can be corrected
+        # and re-pushed — re-pushes are idempotent via <REMOTEID>. The batch id
+        # is kept so the original import stays visible in the History page.
+        v.import_status = "PENDING"
+        db.add(ImportLog(voucher_id=v.id, tally_response='{"action": "REVERT"}', import_status="REVERTED"))
+        if ok:
+            reverted += 1
+        else:
+            failed += 1
+
+    await db.commit()
+
+    return _ok({
+        "reverted_count":  reverted,
+        "failed_count":    failed,
+        "submitted_count": len(vouchers),
+        "errors":          errors,
     })
 
 
@@ -326,6 +409,7 @@ async def list_imports(company_id: str | None = None, db: AsyncSession = Depends
     stmt = (
         select(ImportLog, Voucher)
         .join(Voucher, ImportLog.voucher_id == Voucher.id)
+        .where(ImportLog.import_status != "REVERTED")
         .order_by(ImportLog.created_at.desc())
         .limit(200)
     )

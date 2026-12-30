@@ -111,6 +111,49 @@ def voucher_import_xml(
 </ENVELOPE>"""
 
 
+def voucher_delete_xml(vouchers: list, company_name: str | None = None) -> str:
+    """
+    Build an envelope that deletes vouchers from Tally by their <REMOTEID>.
+
+    Used by the "Revert" action. Vouchers are pushed with a stable <REMOTEID>
+    (our voucher id), so Tally can locate and remove the exact voucher that was
+    created — leaving no stray entry behind when the user undoes a push.
+    """
+    company_var = f"<SVCURRENTCOMPANY>{_esc(company_name)}</SVCURRENTCOMPANY>" if company_name else ""
+    period_vars = _period_vars(vouchers)
+    voucher_static = (
+        f"<STATICVARIABLES>{company_var}{period_vars}</STATICVARIABLES>"
+        if (company_var or period_vars) else ""
+    )
+    entries_xml = "\n".join(_voucher_delete_item(v) for v in vouchers)
+    return f"""<ENVELOPE>
+  <HEADER>
+    <TALLYREQUEST>Import Data</TALLYREQUEST>
+  </HEADER>
+  <BODY>
+    <IMPORTDATA>
+      <REQUESTDESC>
+        <REPORTNAME>Vouchers</REPORTNAME>
+        {voucher_static}
+      </REQUESTDESC>
+      <REQUESTDATA>
+        <TALLYMESSAGE xmlns:UDF="TallyUDF">
+          {entries_xml}
+        </TALLYMESSAGE>
+      </REQUESTDATA>
+    </IMPORTDATA>
+  </BODY>
+</ENVELOPE>"""
+
+
+def _voucher_delete_item(v: Any) -> str:
+    return f"""<VOUCHER VCHTYPE="{_esc(v.voucher_type)}" ACTION="Delete">
+        <DATE>{_tally_date(v.voucher_date)}</DATE>
+        <VOUCHERTYPENAME>{_esc(v.voucher_type)}</VOUCHERTYPENAME>
+        <REMOTEID>{_esc(v.id)}</REMOTEID>
+      </VOUCHER>"""
+
+
 def _ledger_master_items(ledgers: list) -> str:
     """Build the <TALLYMESSAGE><LEDGER ACTION="Create"> block for a list of ledgers."""
     master_items = []
@@ -153,6 +196,7 @@ def _voucher_xml(v: Any) -> str:
     return f"""<VOUCHER VCHTYPE="{_esc(v.voucher_type)}" ACTION="Create">
         <DATE>{_tally_date(v.voucher_date)}</DATE>
         <VOUCHERTYPENAME>{_esc(v.voucher_type)}</VOUCHERTYPENAME>
+        <REMOTEID>{_esc(v.id)}</REMOTEID>
         <NARRATION>{_esc(v.narration or '')}</NARRATION>
         {entries_xml}
       </VOUCHER>"""

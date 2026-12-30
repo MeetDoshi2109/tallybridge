@@ -56,6 +56,15 @@ class TallyAdapter(ABC):
         """
         return {}
 
+    async def delete_vouchers(self, vouchers: list, company_name: str | None = None) -> dict:
+        """
+        Remove already-imported vouchers from Tally by their identifier.
+
+        Used by the "Revert" action so undoing a push leaves no stray entry
+        behind. Default is a no-op; adapters that support delete override this.
+        """
+        return {}
+
     @abstractmethod
     async def parse_response(self, response_text: str) -> dict:
         """Parse Tally's XML/JSON response into a normalised result dict."""

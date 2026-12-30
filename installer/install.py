@@ -1,14 +1,21 @@
 """
-TallyBridge Setup -- Windows installer.
+TallyBridge Setup -- Windows installer / updater.
 
-Run the produced TallyBridge-Setup.exe on any Windows PC. It will:
+Run the produced TallyBridge-Setup.exe on any Windows PC. On first run it
+installs the app; on a PC where TallyBridge is already installed it acts as an
+updater, refreshing the application code while keeping your data intact.
+
+It will:
 
   1. make sure a suitable Python is available (installing it via winget if not),
-  2. copy the application files to a per-user location,
-  3. create a private virtual environment,
-  4. install all Python dependencies,
-  5. verify that everything loads,
-  6. add a Desktop (and Start Menu) shortcut that starts TallyBridge and opens
+  2. download the latest code from GitHub (falling back to the version bundled
+     with this installer if there is no internet),
+  3. copy the application files to a per-user location, preserving your
+     database, settings (.env) and uploads when updating,
+  4. create/reuse a private virtual environment,
+  5. install all Python dependencies,
+  6. verify that everything loads,
+  7. add a Desktop (and Start Menu) shortcut that starts TallyBridge and opens
      it in your browser.
 
 Everything installs for the current user only -- no administrator rights needed.
@@ -20,6 +27,8 @@ import queue
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import time
 import urllib.request
@@ -29,14 +38,20 @@ APP_NAME = "TallyBridge"
 PORT = 8765
 HEALTH_URL = f"http://127.0.0.1:{PORT}/api/v1/health"
 
+# Where "update" pulls the newest application code from.
+REPO_URL = "https://github.com/MeetDoshi2109/tallybridge"
+REPO_BRANCH = "main"
+
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 EXCLUDE_DIRS = {
     "venv", "__pycache__", "uploads", "temp", "node_modules", "tests",
     ".pytest_cache", ".mypy_cache", ".ruff_cache", ".git", ".buildvenv",
-    "build", "release",
+    "build", "release", "logs",
 }
-EXCLUDE_SUFFIX = (".pyc", ".pyo", ".db", ".log")
+# NOTE: ".env" is excluded so an update never overwrites a user's settings
+# (and so the developer's own .env is never baked into the installer).
+EXCLUDE_SUFFIX = (".pyc", ".pyo", ".db", ".log", ".env")
 
 WINGET_PYTHON_IDS = ("Python.Python.3.12", "Python.Python.3.11", "Python.Python.3.10")
 
@@ -123,6 +138,81 @@ def copy_tree(src: Path, dst: Path, log) -> None:
             if name.endswith(EXCLUDE_SUFFIX):
                 continue
             shutil.copy2(Path(dirpath) / name, dst / rel / name)
+
+
+# --------------------------------------------------------------------------- update source
+
+def is_installed(install_dir: Path) -> bool:
+    """True when TallyBridge is already installed at this location."""
+    return (install_dir / "engine" / "app" / "main.py").exists()
+
+
+def _repo_parts() -> tuple[str, str]:
+    slug = REPO_URL.rstrip("/").split("github.com/")[-1]
+    if slug.endswith(".git"):
+        slug = slug[:-4]
+    owner, _, name = slug.partition("/")
+    return owner, name
+
+
+def _safe_extract(tar: tarfile.TarFile, dest: Path) -> None:
+    """Extract an archive, refusing any entry that would escape ``dest``."""
+    base = dest.resolve()
+    for member in tar.getmembers():
+        target = (dest / member.name).resolve()
+        if base != target and base not in target.parents:
+            raise ValueError("Unsafe path in downloaded archive")
+    tar.extractall(dest)
+
+
+def download_latest_source(log) -> Path | None:
+    """
+    Download the newest commit of the repository and return the extracted root.
+
+    Uses GitHub's archive endpoint, so ``git`` does not need to be installed.
+    Returns ``None`` (rather than raising) when the download or the archive
+    contents are not usable, so the caller can fall back to the bundled code.
+    """
+    owner, name = _repo_parts()
+    url = f"https://codeload.github.com/{owner}/{name}/tar.gz/refs/heads/{REPO_BRANCH}"
+    log(f"Downloading the latest version from GitHub ({REPO_BRANCH})...")
+    log(f"$ GET {url}")
+
+    tmp = Path(tempfile.mkdtemp(prefix="tallybridge-src-"))
+    archive = tmp / "source.tar.gz"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": f"{APP_NAME}-Setup"})
+        with urllib.request.urlopen(req, timeout=60) as resp, open(archive, "wb") as fh:
+            shutil.copyfileobj(resp, fh)
+        dest = tmp / "extracted"
+        dest.mkdir(parents=True, exist_ok=True)
+        with tarfile.open(archive, "r:gz") as tar:
+            _safe_extract(tar, dest)
+    except Exception as exc:  # noqa: BLE001
+        log(f"Could not download the latest version: {exc}")
+        shutil.rmtree(tmp, ignore_errors=True)
+        return None
+
+    roots = [p for p in dest.iterdir() if p.is_dir()]
+    root = roots[0] if roots else None
+    if root is None or not (root / "engine" / "app" / "main.py").exists():
+        log("The downloaded package did not look like a TallyBridge release.")
+        shutil.rmtree(tmp, ignore_errors=True)
+        return None
+    return root
+
+
+def resolve_code_source(bundled: Path, log, allow_github: bool) -> Path:
+    """Pick where the application code comes from: GitHub latest, else bundled."""
+    if allow_github:
+        fetched = download_latest_source(log)
+        if fetched is not None:
+            log("Using the latest code from GitHub.")
+            return fetched
+        log("Falling back to the version bundled with this installer.")
+    else:
+        log("Using the version bundled with this installer.")
+    return bundled
 
 
 # --------------------------------------------------------------------------- python discovery

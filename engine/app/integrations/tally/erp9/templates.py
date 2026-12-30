@@ -57,6 +57,42 @@ def voucher_import_xml(vouchers: list, company_name: str | None = None) -> str:
 </ENVELOPE>"""
 
 
+def voucher_delete_xml(vouchers: list, company_name: str | None = None) -> str:
+    """Delete vouchers from Tally.ERP 9 by their <REMOTEID> (see the "Revert" action)."""
+    static_vars = (
+        f"<STATICVARIABLES><SVCURRENTCOMPANY>{_esc(company_name)}</SVCURRENTCOMPANY>"
+        f"{_period_vars(vouchers)}</STATICVARIABLES>"
+        if company_name else ""
+    )
+    entries_xml = "\n".join(_voucher_delete_item(v) for v in vouchers)
+    return f"""<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Import</TALLYREQUEST>
+    <TYPE>Data</TYPE>
+    <ID>Vouchers</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      {static_vars}
+    </DESC>
+    <DATA>
+      <TALLYMESSAGE>
+        {entries_xml}
+      </TALLYMESSAGE>
+    </DATA>
+  </BODY>
+</ENVELOPE>"""
+
+
+def _voucher_delete_item(v: Any) -> str:
+    return f"""<VOUCHER VCHTYPE="{_esc(v.voucher_type)}" ACTION="Delete" OBJVIEW="Accounting Voucher View">
+      <DATE>{_tally_date(v.voucher_date)}</DATE>
+      <VOUCHERTYPENAME>{_esc(v.voucher_type)}</VOUCHERTYPENAME>
+      <REMOTEID>{_esc(v.id)}</REMOTEID>
+    </VOUCHER>"""
+
+
 def _period_vars(vouchers: list) -> str:
     dates = sorted(d for d in (_tally_date(v.voucher_date) for v in vouchers) if len(d) == 8)
     if not dates:
@@ -80,6 +116,7 @@ def _voucher_xml(v: Any) -> str:
     return f"""<VOUCHER VCHTYPE="{_esc(v.voucher_type)}" ACTION="Create" OBJVIEW="Accounting Voucher View">
       <DATE>{_tally_date(v.voucher_date)}</DATE>
       <VOUCHERTYPENAME>{_esc(v.voucher_type)}</VOUCHERTYPENAME>
+      <REMOTEID>{_esc(v.id)}</REMOTEID>
       <NARRATION>{_esc(v.narration or '')}</NARRATION>
       {entries_xml}
     </VOUCHER>"""

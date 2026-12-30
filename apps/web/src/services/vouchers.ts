@@ -77,6 +77,7 @@ export const vouchersService = {
           import_batch_id: string
           status: string
           submitted_count: number
+          skipped_count: number
           imported_count: number
           failed_count: number
           errors?: string[]
@@ -90,6 +91,27 @@ export const vouchersService = {
           format: 'XML',
           dry_run: dryRun,
         },
+        { timeout: 10 * 60_000 }
+      )
+      .then((r) => r.data.data)
+  },
+
+  /**
+   * Undo a push: ask Tally to remove the given vouchers and reset their local
+   * status back to PENDING so they can be corrected and re-pushed.
+   */
+  revertFromTally(companyId: string, voucherIds: string[], tallyVersion: string) {
+    return api
+      .post<
+        ApiResponse<{
+          reverted_count: number
+          failed_count: number
+          submitted_count: number
+          errors?: string[]
+        }>
+      >(
+        '/tally/revert',
+        { company_id: companyId, voucher_ids: voucherIds, tally_version: tallyVersion },
         { timeout: 10 * 60_000 }
       )
       .then((r) => r.data.data)
