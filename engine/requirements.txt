@@ -10,7 +10,10 @@ pydantic>=2.9.0
 pydantic-settings>=2.5.0
 
 # Database
-sqlalchemy>=2.0.25
+# SQLAlchemy's async support needs greenlet; asking for the [asyncio] extra
+# guarantees it is installed (plain "sqlalchemy" no longer pulls it in).
+sqlalchemy[asyncio]>=2.0.25
+greenlet>=3.0.0
 aiosqlite>=0.20.0
 alembic>=1.13.1
 

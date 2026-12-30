@@ -1,5 +1,19 @@
 """
-PDF parser — text-based extraction with OCR fallback for scanned documents.
+PDF parser — extracts bank-statement transactions from PDFs.
+
+Strategy (in order):
+  1. If the PDF contains ruled tables, read them cell-by-cell with pdfplumber
+     so the withdrawal / deposit / balance columns stay aligned. This is by far
+     the most reliable path and correctly distinguishes debits from credits.
+  2. Otherwise fall back to a line-based parser that pulls the date, narration
+     and trailing amounts off each transaction line, using the running balance
+     to decide whether a line is a debit or a credit.
+  3. If the PDF is a scanned image (no embedded text) and OCR is enabled, OCR
+     is attempted as a last resort.
+
+Output rows already use the canonical column names expected by the
+TransactionNormaliser (transaction_date, narration, reference_number,
+debit_amount, credit_amount, balance).
 """
 import logging
 import re
@@ -7,16 +21,209 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+# --------------------------------------------------------------------------- columns
+
+# Maps the many header names banks use to our canonical column names.
+# Keys are already lower-cased with whitespace/newlines collapsed.
+_COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
+    "transaction_date": (
+        "date", "txn date", "txn. date", "tran date", "tran. date", "trn date",
+        "transaction date", "post date", "posting date", "booking date",
+        "date of transaction", "date of txn",
+    ),
+    "value_date": ("value date", "value dt", "value dt."),
+    "narration": (
+        "narration", "narrative", "description", "particulars",
+        "transaction remarks", "transaction details", "transaction description",
+        "remarks", "details",
+    ),
+    "reference_number": (
+        "ref", "ref.", "ref no", "ref no.", "reference", "reference no",
+        "reference no.", "reference number", "cheque", "cheque no", "cheque no.",
+        "chq", "chq no", "chq no.", "chq./ref.no.", "chq / ref number",
+        "chq/ref no", "chq / ref no", "cheque / reference no",
+        "cheque /reference no", "cheque/reference no", "ref no./cheque no.",
+        "instrument no", "instrument number", "utr",
+    ),
+    "debit_amount": (
+        "debit", "debit amount", "debit amt", "debit amt.", "debit(inr)",
+        "withdrawal", "withdrawal amt", "withdrawal amt.", "withdrawal amount",
+        "withdrawal amount (inr)", "withdrawal amount (inr )", "dr", "paid out",
+        "payments", "debits",
+    ),
+    "credit_amount": (
+        "credit", "credit amount", "credit amt", "credit amt.", "credit(inr)",
+        "deposit", "deposit amt", "deposit amt.", "deposit amount",
+        "deposit amount (inr)", "deposit amount (inr )", "cr", "paid in",
+        "receipts", "credits",
+    ),
+    "balance": (
+        "balance", "closing balance", "balance (inr)", "balance (inr )",
+        "running balance", "available balance", "balance amount",
+    ),
+}
+
+HEADER_ALIASES: dict[str, str] = {
+    alias: canonical
+    for canonical, aliases in _COLUMN_ALIASES.items()
+    for alias in aliases
+}
+
+# A date: 01/04/2026, 01-04-26, 2026-04-01, 01 Apr 2026, 01-Apr-26 …
+DATE_RE = re.compile(
+    r"("
+    r"\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}"
+    r"|\d{4}[/\-.]\d{1,2}[/\-.]\d{1,2}"
+    r"|\d{1,2}[\s\-][A-Za-z]{3,9}[\s\-]\d{2,4}"
+    r")"
+)
+
+# An amount such as 1,23,456.78 or 1234.50 (two decimal places).
+AMOUNT_RE = re.compile(r"\d{1,3}(?:,\d{2,3})*\.\d{2}|\d+\.\d{2}")
+
+_CREDIT_HINTS = (
+    " credit", "credit ", " cr ", "/cr", "deposit", "received", "refund",
+    "reversal", "inward", "salary", "interest", "by transfer",
+)
+_DEBIT_HINTS = (
+    " debit", "debit ", " dr ", "/dr", "withdrawal", "withdrawn", "wdl", "atm",
+    "pos ", "charges", "charges ", "fee", "to transfer", "outward", "purchase",
+)
+
+
+def _normalise_header(text: str) -> str:
+    return re.sub(r"\s+", " ", text.replace("\n", " ")).strip().lower()
+
+
+def _to_float(value: str) -> float:
+    cleaned = re.sub(r"[^\d.]", "", str(value))
+    try:
+        return float(cleaned) if cleaned else 0.0
+    except ValueError:
+        return 0.0
+
 
 class PDFParser:
     def __init__(self, ocr_enabled: bool = False):
         self.ocr_enabled = ocr_enabled
+        self._last_colmap: dict[int, str] | None = None
 
     def parse(self, path: Path) -> list[dict]:
+        # 1. Best effort: real table extraction.
+        rows = self._parse_tables(path)
+        if rows:
+            return rows
+
+        # 2. Fall back to text heuristics.
         text = self._extract_text(path)
         if not text.strip() and self.ocr_enabled:
             text = self._ocr_extract(path)
         return self._parse_text_to_rows(text)
+
+    # ------------------------------------------------------------------ tables
+
+    def _parse_tables(self, path: Path) -> list[dict]:
+        try:
+            import pdfplumber
+        except ImportError:
+            return []
+
+        rows: list[dict] = []
+        last_colmap: dict[int, str] | None = None
+        try:
+            with pdfplumber.open(path) as pdf:
+                for page in pdf.pages:
+                    page_rows: list[dict] = []
+                    # Try the default (ruled) strategy first, then the text-based
+                    # strategy for statements that have no ruling lines.
+                    for settings in (None, {"vertical_strategy": "text", "horizontal_strategy": "text"}):
+                        try:
+                            tables = (
+                                page.extract_tables()
+                                if settings is None
+                                else page.extract_tables(table_settings=settings)
+                            )
+                        except Exception:
+                            tables = []
+                        collected: list[dict] = []
+                        for table in tables:
+                            collected.extend(self._rows_from_table(table, last_colmap))
+                        if collected:
+                            page_rows = collected
+                            break
+                    if page_rows:
+                        rows.extend(page_rows)
+                        # Remember the column layout for header-less continuation pages.
+                        last_colmap = self._last_colmap or last_colmap
+        except Exception as exc:
+            logger.warning("PDF table extraction failed: %s", exc)
+            return []
+        return rows
+
+    def _rows_from_table(self, table, fallback_colmap: dict[int, str] | None) -> list[dict]:
+        if not table:
+            return []
+
+        colmap: dict[int, str] | None = None
+        start = 0
+        for i, row in enumerate(table[:6]):
+            mapping = self._header_mapping(row)
+            if mapping:
+                colmap = mapping
+                start = i + 1
+                self._last_colmap = mapping
+                break
+
+        if colmap is None:
+            colmap = fallback_colmap
+            start = 0
+        if not colmap:
+            return []
+
+        out: list[dict] = []
+        for row in table[start:]:
+            if not row:
+                continue
+            record: dict = {}
+            for idx, canonical in colmap.items():
+                if idx < len(row) and row[idx] is not None:
+                    value = str(row[idx]).strip()
+                    if value:
+                        record[canonical] = value
+
+            date_val = record.get("transaction_date", "")
+            if not date_val or not DATE_RE.search(date_val):
+                continue
+            if not (record.get("debit_amount") or record.get("credit_amount")):
+                continue
+            out.append(record)
+        return out
+
+    def _header_mapping(self, row) -> dict[int, str] | None:
+        mapping: dict[int, str] = {}
+        used: set[str] = set()
+        for idx, cell in enumerate(row):
+            if cell is None:
+                continue
+            canonical = HEADER_ALIASES.get(_normalise_header(str(cell)))
+            if not canonical:
+                continue
+            if canonical in used:
+                # A second date column is the value date, not the txn date.
+                if canonical == "transaction_date":
+                    canonical = "value_date"
+                else:
+                    continue
+            mapping[idx] = canonical
+            used.add(canonical)
+
+        if "transaction_date" not in used:
+            return None
+        if not (used & {"debit_amount", "credit_amount", "balance"}):
+            return None
+        return mapping
+
+    # ------------------------------------------------------------------ text
 
     def _extract_text(self, path: Path) -> str:
         try:
@@ -26,6 +233,9 @@ class PDFParser:
             return "\n".join(pages)
         except ImportError:
             logger.warning("pdfplumber not installed — falling back to pypdf2")
+            return self._pypdf2_extract(path)
+        except Exception as exc:
+            logger.warning("PDF text extraction failed: %s", exc)
             return self._pypdf2_extract(path)
 
     def _pypdf2_extract(self, path: Path) -> str:
@@ -50,18 +260,71 @@ class PDFParser:
 
     def _parse_text_to_rows(self, text: str) -> list[dict]:
         """
-        Heuristic row parser — looks for lines containing a date pattern
-        followed by numeric amounts.  Bank-specific parsers in bank_detection/
-        override this with more precise logic.
+        Heuristic fallback for PDFs that expose no table structure. Each line
+        with a date and at least one amount becomes a transaction; the running
+        balance is used to tell debits from credits.
         """
-        rows = []
-        date_re   = re.compile(r"\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4}")
-        amount_re = re.compile(r"[\d,]+\.\d{2}")
+        rows: list[dict] = []
+        prev_balance: float | None = None
 
-        for line in text.splitlines():
-            line = line.strip()
+        for raw_line in text.splitlines():
+            line = re.sub(r"\s+", " ", raw_line).strip()
             if not line:
                 continue
-            if date_re.search(line) and len(amount_re.findall(line)) >= 1:
-                rows.append({"raw_line": line})
+
+            date_match = DATE_RE.search(line)
+            if not date_match:
+                continue
+            amounts = AMOUNT_RE.findall(line)
+            if not amounts:
+                continue
+
+            after_date = line[date_match.end():]
+            first_amount = AMOUNT_RE.search(after_date)
+            narration = after_date[:first_amount.start()] if first_amount else after_date
+            narration = re.sub(r"\s+", " ", narration).strip(" -/|")
+
+            nums = [_to_float(a) for a in amounts]
+            debit, credit, balance = self._split_amounts(nums, narration, prev_balance)
+            if balance is not None:
+                prev_balance = balance
+
+            if debit == 0 and credit == 0:
+                continue
+
+            rows.append({
+                "transaction_date": date_match.group(1),
+                "narration": narration,
+                "debit_amount": f"{debit:.2f}",
+                "credit_amount": f"{credit:.2f}",
+                "balance": f"{balance:.2f}" if balance is not None else "",
+            })
         return rows
+
+    @staticmethod
+    def _split_amounts(nums: list[float], narration: str, prev_balance: float | None):
+        """Return (debit, credit, balance) for one transaction line."""
+        balance = nums[-1] if len(nums) >= 2 else None
+        if len(nums) >= 3:
+            return nums[-3], nums[-2], nums[-1]
+        if len(nums) == 2:
+            amount = nums[0]
+            if prev_balance is not None:
+                delta = balance - prev_balance  # type: ignore[operator]
+                if delta > 0:
+                    return 0.0, amount, balance
+                if delta < 0:
+                    return amount, 0.0, balance
+            return (0.0, amount, balance) if _looks_credit(narration) else (amount, 0.0, balance)
+        # Single amount, no balance column.
+        amount = nums[0]
+        return (0.0, amount, None) if _looks_credit(narration) else (amount, 0.0, None)
+
+
+def _looks_credit(narration: str) -> bool:
+    text = f" {narration.lower()} "
+    if any(hint in text for hint in _CREDIT_HINTS):
+        return True
+    if any(hint in text for hint in _DEBIT_HINTS):
+        return False
+    return False
