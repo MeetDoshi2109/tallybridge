@@ -4,6 +4,7 @@ import toast from 'react-hot-toast'
 import { clsx } from 'clsx'
 import { api } from '../../services/api'
 import { useAppStore } from '../../store/appStore'
+import { PageHeader, StatCard, EmptyState } from '../../components/ui'
 
 interface ReconciliationRow {
   id: string
@@ -46,84 +47,79 @@ export default function Reconciliation() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-slate-900">Bank Reconciliation</h1>
-          <p className="text-sm text-slate-500">Match approved bank transactions against vouchers imported into Tally.</p>
-        </div>
-        <button
-          onClick={() => runMutation.mutate()}
-          disabled={runMutation.isPending}
-          className="btn-primary"
-        >
-          <RefreshCw className={clsx('h-4 w-4', runMutation.isPending && 'animate-spin')} />
-          {runMutation.isPending ? 'Running…' : 'Run Reconciliation'}
-        </button>
-      </div>
+      <PageHeader
+        eyebrow="Operations"
+        title="Bank Reconciliation"
+        description="Match approved bank transactions against vouchers imported into Tally."
+        icon={GitMerge}
+        actions={
+          <button onClick={() => runMutation.mutate()} disabled={runMutation.isPending} className="btn-primary">
+            <RefreshCw className={clsx('h-4 w-4', runMutation.isPending && 'animate-spin')} />
+            {runMutation.isPending ? 'Running…' : 'Run Reconciliation'}
+          </button>
+        }
+      />
 
       {/* Summary KPIs */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="card flex items-center gap-4 p-5">
-          <div className="rounded-xl bg-blue-50 p-3">
-            <GitMerge className="h-5 w-5 text-blue-600" />
-          </div>
-          <div>
-            <p className="text-2xl font-bold text-slate-900">{rows.length}</p>
-            <p className="text-xs font-medium text-slate-500">Checked Transactions</p>
-          </div>
-        </div>
-        <div className="card flex items-center gap-4 p-5">
-          <div className="rounded-xl bg-emerald-50 p-3">
-            <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-          </div>
-          <div>
-            <p className="text-2xl font-bold text-emerald-700">{matched}</p>
-            <p className="text-xs font-medium text-slate-500">Matched with Tally</p>
-          </div>
-        </div>
-        <div className="card flex items-center gap-4 p-5">
-          <div className="rounded-xl bg-amber-50 p-3">
-            <AlertTriangle className="h-5 w-5 text-amber-600" />
-          </div>
-          <div>
-            <p className="text-2xl font-bold text-amber-700">{unmatched}</p>
-            <p className="text-xs font-medium text-slate-500">Unmatched</p>
-          </div>
-        </div>
+        <StatCard label="Checked Transactions" value={rows.length} icon={GitMerge} tone="sky" />
+        <StatCard label="Matched with Tally" value={matched} icon={CheckCircle2} tone="emerald" />
+        <StatCard label="Unmatched" value={unmatched} icon={AlertTriangle} tone="amber" />
       </div>
 
       {/* Results Table */}
-      <div className="card overflow-hidden p-0">
+      <div className="card-flush">
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50">
+          <table className="data-table">
+            <thead>
               <tr>
                 {['Date', 'Narration', 'Amount', 'Matched Voucher', 'Status'].map((h) => (
-                  <th key={h} className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                    {h}
-                  </th>
+                  <th key={h}>{h}</th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
-              {isLoading && (
-                <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-400">Loading…</td></tr>
-              )}
+            <tbody>
+              {isLoading &&
+                Array.from({ length: 3 }).map((_, i) => (
+                  <tr key={i}>
+                    {Array.from({ length: 5 }).map((__, j) => (
+                      <td key={j}>
+                        <div className="skeleton h-4 w-full max-w-[120px]" />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+
               {!isLoading && rows.length === 0 && (
-                <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-400">No reconciliation results yet. Click "Run Reconciliation" after approving transactions and importing vouchers.</td></tr>
+                <tr>
+                  <td colSpan={5}>
+                    <EmptyState
+                      icon={GitMerge}
+                      title="No reconciliation results yet"
+                      description='Approve transactions and import vouchers, then click "Run Reconciliation".'
+                    />
+                  </td>
+                </tr>
               )}
+
               {rows.map((r) => (
-                <tr key={r.id} className="hover:bg-slate-50">
-                  <td className="whitespace-nowrap px-4 py-3 text-slate-700">{r.transaction_date}</td>
-                  <td className="max-w-xs truncate px-4 py-3 text-slate-800">{r.narration}</td>
-                  <td className={clsx('whitespace-nowrap px-4 py-3 font-medium', r.direction === 'DR' ? 'text-red-600' : 'text-emerald-600')}>
+                <tr key={r.id}>
+                  <td className="whitespace-nowrap text-slate-700">{r.transaction_date}</td>
+                  <td className="max-w-xs truncate text-slate-800">{r.narration}</td>
+                  <td
+                    className={clsx(
+                      'whitespace-nowrap font-medium tabular-nums',
+                      r.direction === 'DR' ? 'text-rose-600' : 'text-emerald-600'
+                    )}
+                  >
                     ₹{r.amount} <span className="text-xs text-slate-400">{r.direction}</span>
                   </td>
-                  <td className="px-4 py-3 text-slate-600">
+                  <td className="text-slate-600">
                     {r.matched_voucher_id ? `${r.voucher_type} (${r.voucher_date})` : '—'}
                   </td>
-                  <td className="px-4 py-3">
+                  <td>
                     <span className={r.status === 'MATCHED' ? 'badge badge-green' : 'badge badge-yellow'}>
+                      <span className="badge-dot" aria-hidden />
                       {r.status}
                     </span>
                   </td>

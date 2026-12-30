@@ -41,6 +41,13 @@ class TallyPrimeXMLAdapter(TallyAdapter):
         resp = await self._conn.post_xml(xml)
         return self._handler.parse_import_response(resp)
 
+    async def create_ledgers(self, ledgers: list, company_name: str | None = None) -> dict:
+        if not ledgers:
+            return {}
+        xml = templates.ledger_master_xml(ledgers, company_name=company_name)
+        resp = await self._conn.post_xml(xml)
+        return self._handler.parse_import_response(resp)
+
     async def parse_response(self, response_text: str) -> dict:
         return self._handler.parse_import_response(response_text)
 

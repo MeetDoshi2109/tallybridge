@@ -4,16 +4,19 @@ import TopBar from '../components/TopBar'
 
 export default function MainLayout() {
   return (
-    <div className="flex h-screen overflow-hidden bg-[#f6f8fb] print:block print:h-auto print:overflow-visible">
-      <div className="print:hidden">
-        <Sidebar />
+    <div className="relative flex min-h-dvh flex-col bg-[#f5f7fb] lg:flex-row print:block print:min-h-0">
+      {/* Ambient background wash — fixed so it always fills the viewport */}
+      <div aria-hidden className="pointer-events-none fixed inset-0 z-0 overflow-hidden print:hidden">
+        <div className="absolute -top-48 left-1/3 h-[28rem] w-[28rem] rounded-full bg-brand-200/25 blur-[130px]" />
+        <div className="absolute bottom-[-6rem] right-[-4rem] h-[24rem] w-[24rem] rounded-full bg-indigo-200/20 blur-[130px]" />
       </div>
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden print:overflow-visible">
-        <div className="print:hidden">
-          <TopBar />
-        </div>
-        <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-8 print:overflow-visible print:p-0">
-          <div className="mx-auto max-w-[1400px]">
+
+      <Sidebar />
+
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col print:block">
+        <TopBar />
+        <main className="flex-1 px-4 pb-12 pt-6 sm:px-6 lg:px-8 print:p-0">
+          <div className="mx-auto w-full max-w-[1440px] animate-fade-in">
             <Outlet />
           </div>
         </main>

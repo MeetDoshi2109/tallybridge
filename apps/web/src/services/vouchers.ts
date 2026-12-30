@@ -65,6 +65,11 @@ export const vouchersService = {
     return api.post<ApiResponse<{ updated: number }>>('/vouchers/bulk-approve', { voucher_ids: ids }).then((r) => r.data.data)
   },
 
+  /**
+   * Push approved vouchers to Tally. Vouchers are pushed one-by-one on the
+   * backend, so a large batch can take well over the default 30s — use a long
+   * per-request timeout and let the UI show progress instead.
+   */
   importToTally(companyId: string, voucherIds: string[], tallyVersion: string, dryRun = false) {
     return api
       .post<
@@ -76,13 +81,17 @@ export const vouchersService = {
           failed_count: number
           errors?: string[]
         }>
-      >('/tally/import', {
-        company_id: companyId,
-        voucher_ids: voucherIds,
-        tally_version: tallyVersion,
-        format: 'XML',
-        dry_run: dryRun,
-      })
+      >(
+        '/tally/import',
+        {
+          company_id: companyId,
+          voucher_ids: voucherIds,
+          tally_version: tallyVersion,
+          format: 'XML',
+          dry_run: dryRun,
+        },
+        { timeout: 10 * 60_000 }
+      )
       .then((r) => r.data.data)
   },
 

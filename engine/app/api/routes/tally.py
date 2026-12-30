@@ -226,60 +226,78 @@ async def import_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
     errors: list[str] = []
 
     if not dry_run and vouchers:
-        # Include ledger masters so Tally auto-creates any missing ledgers
-        # instead of rejecting the vouchers (the most common cause of failed pushes).
+        # Collect the ledgers referenced by the batch so any missing ledger
+        # masters can be created in Tally before the vouchers are pushed.
         used_names = {e.ledger_name for v in vouchers for e in v.entries}
         ledgers = []
         if used_names:
             ledgers = (await db.execute(select(Ledger).where(Ledger.ledger_name.in_(used_names)))).scalars().all()
 
-        try:
-            response = await adapter.import_vouchers(vouchers, ledgers=ledgers, company_name=company_name)
-        except Exception as exc:
-            reason = (
-                f"Tally at {host}:{port} did not respond. Make sure Tally is running with a company "
-                "open and the XML/HTTP port is enabled (F1 → Settings → Advanced Configuration), then retry."
-            )
-            # Mark the vouchers FAILED so the status reflects the attempt (otherwise
-            # the badge silently stays PENDING after a failed push).
-            for v in vouchers:
-                v.import_status   = "FAILED"
-                v.import_batch_id = batch_id
-                db.add(ImportLog(voucher_id=v.id, tally_response=reason, import_status="FAILED"))
-            await db.commit()
-            await record_error(
-                source="tally.import",
-                message="Push to Tally failed: Tally did not respond",
-                detail=f"{reason}\nTechnical detail: {type(exc).__name__}: {exc}\nBatch {batch_id} · {len(vouchers)} voucher(s)",
-                level="ERROR",
-            )
-            raise TallyConnectionError(reason)
+        # Create any missing masters once, in their own request, so their
+        # CREATED counts never contaminate an individual voucher's result.
+        if ledgers:
+            try:
+                await adapter.create_ledgers(ledgers, company_name=company_name)
+            except Exception:
+                # Non-fatal: if a ledger is genuinely missing, the voucher that
+                # needs it will report the problem below.
+                pass
 
-        imported = response.get("imported_count", 0)
-        failed   = response.get("failed_count", 0)
-        tally_errors = response.get("errors") or []
-        hint     = _tally_error_hint(tally_errors)
-
+        # Push one voucher at a time so each voucher's status reflects its own
+        # Tally result. Pushing the whole batch at once only yields aggregate
+        # counts, which would mark every voucher FAILED as soon as one fails.
+        imported = 0
+        failed   = 0
         for v in vouchers:
-            v.import_status   = "IMPORTED" if response.get("success") else "FAILED"
-            v.import_batch_id = batch_id
-            log = ImportLog(
-                voucher_id=v.id,
-                tally_response=str(response),
-                import_status=v.import_status,
-            )
-            db.add(log)
+            try:
+                response = await adapter.import_vouchers([v], company_name=company_name)
+            except Exception as exc:
+                reason = (
+                    f"Tally at {host}:{port} did not respond. Make sure Tally is running with a company "
+                    "open and the XML/HTTP port is enabled (F1 → Settings → Advanced Configuration), then retry."
+                )
+                # Tally is unreachable — the vouchers not yet pushed cannot succeed
+                # either. Vouchers already imported in this batch keep their status.
+                for pending in vouchers:
+                    if pending.import_batch_id == batch_id:
+                        continue
+                    pending.import_status   = "FAILED"
+                    pending.import_batch_id = batch_id
+                    db.add(ImportLog(voucher_id=pending.id, tally_response=reason, import_status="FAILED"))
+                    failed += 1
+                await db.commit()
+                await record_error(
+                    source="tally.import",
+                    message="Push to Tally failed: Tally did not respond",
+                    detail=f"{reason}\nTechnical detail: {type(exc).__name__}: {exc}\nBatch {batch_id} · {len(vouchers)} voucher(s)",
+                    level="ERROR",
+                )
+                raise TallyConnectionError(reason)
 
-        if not response.get("success"):
-            detail = "\n".join(tally_errors) or str(response)
-            if hint:
-                detail = f"{hint}\n\nTally: {detail}"
-            if company_warning:
-                detail = f"{company_warning}\n\n{detail}"
+            voucher_errors = response.get("errors") or []
+            if response.get("success"):
+                v.import_status = "IMPORTED"
+                imported += 1
+            else:
+                v.import_status = "FAILED"
+                failed += 1
+                hint = _tally_error_hint(voucher_errors)
+                detail = "; ".join(voucher_errors) or "Tally rejected this voucher."
+                if hint:
+                    detail = f"{hint} {detail}"
+                label = v.voucher_number or v.narration or v.id
+                errors.append(f"{label}: {detail}")
+            v.import_batch_id = batch_id
+            db.add(ImportLog(voucher_id=v.id, tally_response=str(response), import_status=v.import_status))
+
+        if company_warning:
+            errors = [company_warning, *errors]
+
+        if failed > 0:
             await record_error(
                 source="tally.import",
-                message=f"Tally rejected voucher import ({failed or len(vouchers)} error(s))",
-                detail=detail,
+                message=f"Tally rejected {failed} of {len(vouchers)} voucher(s)",
+                detail="\n".join(errors),
                 level="ERROR",
             )
         elif company_warning:
@@ -289,12 +307,6 @@ async def import_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
                 detail=company_warning,
                 level="WARNING",
             )
-
-        errors = list(tally_errors)
-        if hint:
-            errors = [hint, *errors]
-        if company_warning:
-            errors = [company_warning, *errors]
         await db.commit()
     else:
         imported, failed = len(vouchers), 0

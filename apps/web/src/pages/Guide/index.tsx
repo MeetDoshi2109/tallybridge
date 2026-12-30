@@ -20,6 +20,7 @@ import {
   Server,
 } from 'lucide-react'
 import { api } from '../../services/api'
+import { PageHeader, SectionCard } from '../../components/ui'
 
 const CONNECT_STEPS = [
   {
@@ -149,6 +150,16 @@ const FEATURES = [
   },
 ]
 
+const WORKFLOW = [
+  'Settings → add your company and test the Tally connection.',
+  'Import → upload a bank statement (or load a sample).',
+  'Transactions → Auto-Classify, review and approve lines.',
+  'Ledger Mapping → fine-tune narration rules for accuracy.',
+  'Vouchers → 1-Click Approve & Generate, verify balance, download XML or push to Tally.',
+  'Reconciliation → match statements against imported vouchers.',
+  'Import History → confirm every batch that reached Tally.',
+]
+
 export default function Guide() {
   const [tallyHost, setTallyHost] = useState('127.0.0.1')
   const [tallyPort, setTallyPort] = useState('9000')
@@ -161,26 +172,21 @@ export default function Guide() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-6">
-      {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-slate-900">Setup &amp; Feature Guide</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Connect to Tally step by step, then learn what every page in TallyBridge does.
-          </p>
-        </div>
-        <button onClick={() => window.print()} className="btn-secondary print:hidden">
-          <Printer className="h-4 w-4" />
-          Print / Save as PDF
-        </button>
-      </div>
+      <PageHeader
+        eyebrow="Reference"
+        title="Setup & Feature Guide"
+        description="Connect to Tally step by step, then learn what every page in TallyBridge does."
+        icon={BookOpen}
+        actions={
+          <button onClick={() => window.print()} className="btn-secondary print:hidden">
+            <Printer className="h-4 w-4" />
+            Print / Save as PDF
+          </button>
+        }
+      />
 
       {/* Step-by-step: Connect to Tally */}
-      <div className="card space-y-4">
-        <div className="flex items-center gap-2">
-          <Server className="h-5 w-5 text-brand-600" />
-          <h2 className="text-base font-semibold text-slate-900">Connect to Tally in 6 steps</h2>
-        </div>
+      <SectionCard icon={Server} title="Connect to Tally in 6 steps">
         <ol className="space-y-3">
           {CONNECT_STEPS.map((step, i) => (
             <li key={step.title} className="flex gap-3">
@@ -203,22 +209,18 @@ export default function Guide() {
             </li>
           ))}
         </ol>
-      </div>
+      </SectionCard>
 
       {/* Live connection tester */}
-      <div className="card space-y-4">
-        <div className="flex items-center gap-2">
-          <PlugZap className="h-5 w-5 text-brand-600" />
-          <h2 className="text-base font-semibold text-slate-900">Test your Tally connection</h2>
-        </div>
+      <SectionCard icon={PlugZap} title="Test your Tally connection">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="sm:col-span-1">
-            <label className="mb-1 block text-xs font-medium text-slate-600">Host</label>
-            <input className="input" value={tallyHost} onChange={(e) => setTallyHost(e.target.value)} />
+          <div>
+            <label htmlFor="guide-host" className="label">Host</label>
+            <input id="guide-host" className="input" value={tallyHost} onChange={(e) => setTallyHost(e.target.value)} />
           </div>
-          <div className="sm:col-span-1">
-            <label className="mb-1 block text-xs font-medium text-slate-600">Port</label>
-            <input className="input" value={tallyPort} onChange={(e) => setTallyPort(e.target.value)} />
+          <div>
+            <label htmlFor="guide-port" className="label">Port</label>
+            <input id="guide-port" className="input" value={tallyPort} onChange={(e) => setTallyPort(e.target.value)} />
           </div>
           <div className="flex items-end">
             <button
@@ -233,7 +235,7 @@ export default function Guide() {
         </div>
 
         {connectMutation.isSuccess && (
-          <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-700">
+          <div className="mt-4 flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm font-medium text-emerald-700">
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
             <div>
               <p>Connected to Tally at {tallyHost}:{tallyPort}</p>
@@ -246,19 +248,19 @@ export default function Guide() {
           </div>
         )}
         {connectMutation.isError && (
-          <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm font-medium text-rose-700">
+          <div className="mt-4 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2.5 text-sm font-medium text-rose-700">
             <AlertCircle className="h-4 w-4" />
             Could not reach Tally — make sure TallyPrime / ERP 9 is running and the XML port is enabled.
           </div>
         )}
-      </div>
+      </SectionCard>
 
       {/* Feature reference */}
       <div className="space-y-3">
-        <h2 className="text-base font-semibold text-slate-900">Using every feature</h2>
+        <h2 className="section-title">Using every feature</h2>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {FEATURES.map((f) => (
-            <div key={f.name} className="card flex flex-col p-5">
+            <div key={f.name} className="card card-hover flex flex-col p-5">
               <div className="flex items-center gap-2.5">
                 <div className="rounded-lg bg-brand-50 p-2 text-brand-600 ring-1 ring-inset ring-brand-600/15">
                   <f.icon className="h-4 w-4" />
@@ -287,20 +289,16 @@ export default function Guide() {
       </div>
 
       {/* Exports highlight */}
-      <div className="card space-y-3">
-        <div className="flex items-center gap-2">
-          <Download className="h-5 w-5 text-brand-600" />
-          <h2 className="text-base font-semibold text-slate-900">Export options</h2>
-        </div>
+      <SectionCard icon={Download} title="Export options">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-4">
+          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4">
             <p className="text-sm font-semibold text-slate-800">Transactions &amp; Vouchers</p>
             <p className="mt-1 text-sm text-slate-500">
               Use the <span className="font-medium text-slate-700">Export</span> menu to download{' '}
               <span className="font-medium text-slate-700">CSV, Excel, PDF or JSON</span>.
             </p>
           </div>
-          <div className="rounded-lg border border-slate-200 bg-slate-50/50 p-4">
+          <div className="rounded-xl border border-slate-200 bg-slate-50/50 p-4">
             <p className="text-sm font-semibold text-slate-800">Tally XML</p>
             <p className="mt-1 text-sm text-slate-500">
               On Vouchers, <span className="font-medium text-slate-700">Download XML</span> produces the balanced
@@ -308,35 +306,26 @@ export default function Guide() {
             </p>
           </div>
         </div>
-      </div>
+      </SectionCard>
 
       {/* End-to-end workflow */}
-      <div className="card space-y-3">
-        <h2 className="text-base font-semibold text-slate-900">End-to-end workflow</h2>
+      <SectionCard title="End-to-end workflow">
         <ol className="space-y-2">
-          {[
-            'Settings → add your company and test the Tally connection.',
-            'Import → upload a bank statement (or load a sample).',
-            'Transactions → Auto-Classify, review and approve lines.',
-            'Ledger Mapping → fine-tune narration rules for accuracy.',
-            'Vouchers → 1-Click Approve & Generate, verify balance, download XML or push to Tally.',
-            'Reconciliation → match statements against imported vouchers.',
-            'Import History → confirm every batch that reached Tally.',
-          ].map((line, i) => (
+          {WORKFLOW.map((line, i) => (
             <li key={line} className="flex gap-3">
               <span className="text-sm font-bold tabular-nums text-brand-600">{String(i + 1).padStart(2, '0')}</span>
               <span className="text-sm text-slate-600">{line}</span>
             </li>
           ))}
         </ol>
-      </div>
+      </SectionCard>
 
       {/* Troubleshooting */}
-      <div className="card space-y-3">
-        <div className="flex items-center gap-2">
-          <AlertCircle className="h-5 w-5 text-amber-500" />
-          <h2 className="text-base font-semibold text-slate-900">Troubleshooting</h2>
-        </div>
+      <SectionCard
+        icon={AlertCircle}
+        title="Troubleshooting"
+        description="Quick fixes for the most common issues."
+      >
         <ul className="space-y-2 text-sm text-slate-600">
           <li>• <span className="font-medium text-slate-700">Connection fails:</span> confirm Tally is open, a company is loaded, and the XML/HTTP interface + port (default 9000) are enabled.</li>
           <li>• <span className="font-medium text-slate-700">Engine offline:</span> start it with <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">.\start_web.ps1</code>.</li>
@@ -344,7 +333,7 @@ export default function Guide() {
           <li>• <span className="font-medium text-slate-700">Push fails with &ldquo;Voucher date is missing&rdquo;:</span> this means the voucher date falls outside the company&rsquo;s active period in Tally. Open Tally, press <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">Alt+F2</code> (Change Period) and set it to include your voucher dates, then retry the push. Note: the educational/student edition of Tally only accepts the 1st, 2nd and last day of each month.</li>
           <li>• <span className="font-medium text-slate-700">Push fails with a missing ledger:</span> re-run the push (missing ledger masters are created automatically) or create the ledger manually in Tally first.</li>
         </ul>
-      </div>
+      </SectionCard>
     </div>
   )
 }

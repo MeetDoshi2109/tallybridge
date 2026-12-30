@@ -24,6 +24,13 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (response) => response,
   (error) => {
+    if (error.code === 'ECONNABORTED' || /timeout/i.test(error.message ?? '')) {
+      return Promise.reject(
+        new Error(
+          'This is taking longer than expected. The operation may still be finishing in the background — wait a moment and refresh to check the result.'
+        )
+      )
+    }
     const message =
       error.response?.data?.error?.message ??
       error.response?.data?.detail ??

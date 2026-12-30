@@ -59,6 +59,10 @@ async def ensure_company(db: AsyncSession, name: str, tally_version: str = "PRIM
         await db.execute(select(Company).where(func.lower(Company.company_name) == name.lower()))
     ).scalars().first()
     if existing:
+        # Keep the stored version in sync with the product we just detected, so a
+        # company previously imported as ERP 9 is corrected to PRIME (and vice versa).
+        if tally_version and existing.tally_version != tally_version:
+            existing.tally_version = tally_version
         return existing, False
 
     org = await _resolve_org(db)

@@ -30,6 +30,33 @@ def ledger_export_xml(company_name: str) -> str:
 </ENVELOPE>"""
 
 
+def ledger_master_xml(ledgers: list, company_name: str | None = None) -> str:
+    """
+    Build an envelope that creates/updates ledger masters only (no vouchers).
+
+    Sent as a dedicated request so the resulting CREATED counts never mix with a
+    voucher's own result — which would make per-voucher status unreliable.
+    """
+    company_var = f"<SVCURRENTCOMPANY>{_esc(company_name)}</SVCURRENTCOMPANY>" if company_name else ""
+    master_static = f"<STATICVARIABLES>{company_var}</STATICVARIABLES>" if company_var else ""
+    return f"""<ENVELOPE>
+  <HEADER>
+    <TALLYREQUEST>Import Data</TALLYREQUEST>
+  </HEADER>
+  <BODY>
+    <IMPORTDATA>
+      <REQUESTDESC>
+        <REPORTNAME>All Masters</REPORTNAME>
+        {master_static}
+      </REQUESTDESC>
+      <REQUESTDATA>
+        {_ledger_master_items(ledgers)}
+      </REQUESTDATA>
+    </IMPORTDATA>
+  </BODY>
+</ENVELOPE>"""
+
+
 def voucher_import_xml(
     vouchers: list,
     ledgers: list | None = None,
@@ -52,22 +79,7 @@ def voucher_import_xml(
         if (company_var or period_vars) else ""
     )
 
-    master_xml = ""
-    if ledgers:
-        master_items = []
-        for l in ledgers:
-            name = l.ledger_name if hasattr(l, "ledger_name") else l["ledger_name"]
-            group = (l.parent_group if hasattr(l, "parent_group") else l.get("parent_group")) or "Indirect Expenses"
-            master_items.append(
-                f"""<TALLYMESSAGE xmlns:UDF="TallyUDF">
-        <LEDGER NAME="{_esc(name)}" ACTION="Create">
-          <NAME>{_esc(name)}</NAME>
-          <PARENT>{_esc(group)}</PARENT>
-          <OPENINGBALANCE>0.00</OPENINGBALANCE>
-        </LEDGER>
-      </TALLYMESSAGE>"""
-            )
-        master_xml = "\n      ".join(master_items)
+    master_xml = _ledger_master_items(ledgers) if ledgers else ""
 
     entries_xml = "\n".join(_voucher_xml(v) for v in vouchers)
     return f"""<ENVELOPE>
@@ -97,6 +109,24 @@ def voucher_import_xml(
     </IMPORTDATA>
   </BODY>
 </ENVELOPE>"""
+
+
+def _ledger_master_items(ledgers: list) -> str:
+    """Build the <TALLYMESSAGE><LEDGER ACTION="Create"> block for a list of ledgers."""
+    master_items = []
+    for l in ledgers:
+        name = l.ledger_name if hasattr(l, "ledger_name") else l["ledger_name"]
+        group = (l.parent_group if hasattr(l, "parent_group") else l.get("parent_group")) or "Indirect Expenses"
+        master_items.append(
+            f"""<TALLYMESSAGE xmlns:UDF="TallyUDF">
+        <LEDGER NAME="{_esc(name)}" ACTION="Create">
+          <NAME>{_esc(name)}</NAME>
+          <PARENT>{_esc(group)}</PARENT>
+          <OPENINGBALANCE>0.00</OPENINGBALANCE>
+        </LEDGER>
+      </TALLYMESSAGE>"""
+        )
+    return "\n      ".join(master_items)
 
 
 def _period_vars(vouchers: list) -> str:

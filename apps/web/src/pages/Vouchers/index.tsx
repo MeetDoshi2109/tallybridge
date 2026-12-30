@@ -1,10 +1,19 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, X, Trash2, Download, Send, ChevronDown, ChevronRight, ShieldCheck, FileText, FileSpreadsheet, FileJson } from 'lucide-react'
+import { Check, X, Trash2, Download, Send, ChevronDown, ChevronRight, ShieldCheck, FileText, FileSpreadsheet, FileJson, FileCheck, Loader2, CheckCircle2, AlertTriangle } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { clsx } from 'clsx'
 import { vouchersService, Voucher } from '../../services/vouchers'
 import { useAppStore } from '../../store/appStore'
+import { PageHeader, EmptyState } from '../../components/ui'
+
+type PushState =
+  | { phase: 'running'; total: number; startedAt: number; dryRun: boolean }
+  | { phase: 'done'; total: number; imported: number; failed: number; errors?: string[]; dryRun: boolean }
+  | { phase: 'error'; total: number; message: string; dryRun: boolean }
+
+const formatElapsed = (seconds: number) =>
+  seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`
 
 export default function Vouchers() {
   const { activeCompany } = useAppStore()
@@ -13,6 +22,18 @@ export default function Vouchers() {
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [busy, setBusy] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
+  const [push, setPush] = useState<PushState | null>(null)
+  const [elapsed, setElapsed] = useState(0)
+
+  useEffect(() => {
+    if (push?.phase !== 'running') return
+    const startedAt = push.startedAt
+    setElapsed(0)
+    const id = window.setInterval(() => {
+      setElapsed(Math.floor((Date.now() - startedAt) / 1000))
+    }, 500)
+    return () => window.clearInterval(id)
+  }, [push])
 
   const { data: vouchers = [], isLoading } = useQuery({
     queryKey: ['vouchers', activeCompany?.id],
@@ -118,7 +139,9 @@ export default function Vouchers() {
       toast.error('Approve at least one voucher before importing.')
       return
     }
+    const total = approvedIds.length
     setBusy(true)
+    setPush({ phase: 'running', total, startedAt: Date.now(), dryRun })
     try {
       const res = await vouchersService.importToTally(
         activeCompany.id,
@@ -126,6 +149,14 @@ export default function Vouchers() {
         activeCompany.tally_version,
         dryRun
       )
+      setPush({
+        phase: 'done',
+        total,
+        imported: res.imported_count,
+        failed: res.failed_count,
+        errors: res.errors,
+        dryRun,
+      })
       if (!dryRun && (res.failed_count > 0 || (res.errors && res.errors.length > 0))) {
         const reason = res.errors && res.errors.length > 0 ? res.errors[0] : 'Tally rejected one or more vouchers.'
         toast.error(
@@ -141,7 +172,9 @@ export default function Vouchers() {
       }
       refresh()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not reach Tally. Use Download XML instead.')
+      const message = err instanceof Error ? err.message : 'Could not reach Tally. Use Download XML instead.'
+      setPush({ phase: 'error', total, message, dryRun })
+      toast.error(message)
       refresh()
     } finally {
       setBusy(false)
@@ -149,78 +182,152 @@ export default function Vouchers() {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-slate-900">Vouchers</h1>
-          <p className="text-sm text-slate-500">Verify balanced double-entry vouchers, export XML, or push to Tally.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {pendingIds.length > 0 && (
-            <button onClick={handleBulkApprove} disabled={busy} className="btn-secondary">
-              <Check className="h-4 w-4 text-emerald-600" />
-              Approve All ({pendingIds.length})
-            </button>
-          )}
-          <button onClick={handleDownloadXml} disabled={busy || approvedIds.length === 0} className="btn-secondary">
-            <Download className="h-4 w-4" />
-            Download XML ({approvedIds.length})
-          </button>
-          <div className="relative">
-            <button
-              onClick={() => setExportOpen((v) => !v)}
-              disabled={vouchers.length === 0}
-              className="btn-secondary"
-            >
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Workspace"
+        title="Vouchers"
+        description="Verify balanced double-entry vouchers, export XML, or push to Tally."
+        icon={FileCheck}
+        actions={
+          <>
+            {pendingIds.length > 0 && (
+              <button onClick={handleBulkApprove} disabled={busy} className="btn-secondary">
+                <Check className="h-4 w-4 text-emerald-600" />
+                Approve All ({pendingIds.length})
+              </button>
+            )}
+            <button onClick={handleDownloadXml} disabled={busy || approvedIds.length === 0} className="btn-secondary">
               <Download className="h-4 w-4" />
-              Export
-              <ChevronDown className={clsx('h-3.5 w-3.5 transition-transform', exportOpen && 'rotate-180')} />
+              Download XML ({approvedIds.length})
             </button>
-            {exportOpen && (
-              <>
-                <div className="fixed inset-0 z-10" onClick={() => setExportOpen(false)} />
-                <div className="absolute right-0 z-20 mt-1 w-40 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
-                  {([
-                    { fmt: 'csv', label: 'CSV', Icon: FileText },
-                    { fmt: 'excel', label: 'Excel', Icon: FileSpreadsheet },
-                    { fmt: 'pdf', label: 'PDF', Icon: FileText },
-                    { fmt: 'json', label: 'JSON', Icon: FileJson },
-                  ] as const).map(({ fmt, label, Icon }) => (
-                    <button
-                      key={fmt}
-                      onClick={() => handleExport(fmt)}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
-                    >
-                      <Icon className="h-4 w-4 text-slate-400" />
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </>
+            <div className="relative">
+              <button
+                onClick={() => setExportOpen((v) => !v)}
+                disabled={vouchers.length === 0}
+                className="btn-secondary"
+              >
+                <Download className="h-4 w-4" />
+                Export
+                <ChevronDown className={clsx('h-3.5 w-3.5 transition-transform', exportOpen && 'rotate-180')} />
+              </button>
+              {exportOpen && (
+                <>
+                  <div className="fixed inset-0 z-10" onClick={() => setExportOpen(false)} />
+                  <div className="absolute right-0 z-20 mt-1 w-40 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-pop">
+                    {([
+                      { fmt: 'csv', label: 'CSV', Icon: FileText },
+                      { fmt: 'excel', label: 'Excel', Icon: FileSpreadsheet },
+                      { fmt: 'pdf', label: 'PDF', Icon: FileText },
+                      { fmt: 'json', label: 'JSON', Icon: FileJson },
+                    ] as const).map(({ fmt, label, Icon }) => (
+                      <button
+                        key={fmt}
+                        onClick={() => handleExport(fmt)}
+                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 transition-colors hover:bg-slate-50"
+                      >
+                        <Icon className="h-4 w-4 text-slate-400" />
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+            <button onClick={() => handleImportToTally(true)} disabled={busy || approvedIds.length === 0} className="btn-secondary">
+              <ShieldCheck className="h-4 w-4" />
+              Dry Run
+            </button>
+            <button onClick={() => handleImportToTally(false)} disabled={busy || approvedIds.length === 0} className="btn-primary">
+              <Send className="h-4 w-4" />
+              Push to Tally
+            </button>
+          </>
+        }
+      />
+
+      {/* Push-to-Tally status bar */}
+      {push && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={clsx(
+            'overflow-hidden rounded-2xl border bg-white shadow-card',
+            push.phase === 'running' && 'border-brand-200',
+            push.phase === 'done' && (push.failed > 0 ? 'border-amber-200' : 'border-emerald-200'),
+            push.phase === 'error' && 'border-rose-200'
+          )}
+        >
+          <div className="flex items-start gap-3 p-4">
+            <span
+              className={clsx(
+                'mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-full',
+                push.phase === 'running' && 'bg-brand-50 text-brand-600',
+                push.phase === 'done' && (push.failed > 0 ? 'bg-amber-50 text-amber-600' : 'bg-emerald-50 text-emerald-600'),
+                push.phase === 'error' && 'bg-rose-50 text-rose-600'
+              )}
+            >
+              {push.phase === 'running' && <Loader2 className="h-4 w-4 animate-spin" />}
+              {push.phase === 'done' && (push.failed > 0 ? <AlertTriangle className="h-4 w-4" /> : <CheckCircle2 className="h-4 w-4" />)}
+              {push.phase === 'error' && <AlertTriangle className="h-4 w-4" />}
+            </span>
+
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-slate-900">
+                {push.phase === 'running' &&
+                  (push.dryRun ? `Validating ${push.total} voucher(s)…` : `Pushing ${push.total} voucher(s) to Tally…`)}
+                {push.phase === 'done' &&
+                  (push.dryRun
+                    ? `Validation complete — ${push.imported} of ${push.total} OK`
+                    : `Import complete — ${push.imported} imported, ${push.failed} failed`)}
+                {push.phase === 'error' && 'Push to Tally failed'}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {push.phase === 'running' && `Elapsed ${formatElapsed(elapsed)} · please keep this tab open.`}
+                {push.phase === 'done' &&
+                  (push.failed > 0
+                    ? 'Check the Tally column below for the per-voucher result.'
+                    : 'All vouchers were accepted by Tally.')}
+                {push.phase === 'error' && push.message}
+              </p>
+            </div>
+
+            {push.phase !== 'running' && (
+              <button
+                onClick={() => setPush(null)}
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Dismiss status"
+              >
+                <X className="h-4 w-4" />
+              </button>
             )}
           </div>
-          <button onClick={() => handleImportToTally(true)} disabled={busy || approvedIds.length === 0} className="btn-secondary">
-            <ShieldCheck className="h-4 w-4" />
-            Dry Run
-          </button>
-          <button onClick={() => handleImportToTally(false)} disabled={busy || approvedIds.length === 0} className="btn-primary">
-            <Send className="h-4 w-4" />
-            Push to Tally
-          </button>
+
+          {/* Progress track */}
+          <div className="relative h-1 w-full overflow-hidden bg-slate-100">
+            {push.phase === 'running' ? (
+              <div className="absolute inset-y-0 left-0 w-1/2 -translate-x-full animate-shimmer rounded-full bg-gradient-to-r from-brand-400 to-brand-600" />
+            ) : (
+              <div
+                className={clsx(
+                  'h-full w-full',
+                  push.phase === 'done' && (push.failed > 0 ? 'bg-amber-500' : 'bg-emerald-500'),
+                  push.phase === 'error' && 'bg-rose-500'
+                )}
+              />
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Filter pills */}
-      <div className="flex gap-1.5">
+      <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
         {['ALL', 'PENDING', 'APPROVED', 'REJECTED'].map((s) => (
           <button
             key={s}
             onClick={() => setStatusFilter(s)}
             className={clsx(
-              'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
-              statusFilter === s
-                ? 'bg-brand-600 text-white'
-                : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              'rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+              statusFilter === s ? 'bg-brand-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
             )}
           >
             {s}
@@ -229,56 +336,60 @@ export default function Vouchers() {
       </div>
 
       {/* Table */}
-      <div className="card overflow-hidden p-0">
+      <div className="card-flush">
         <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="border-b border-slate-200 bg-slate-50">
+          <table className="data-table">
+            <thead>
               <tr>
-                <th className="w-8 px-3 py-3" />
+                <th className="w-8 px-3" aria-label="Expand" />
                 {['Date', 'Type', 'Narration', 'Amount', 'Balance', 'Approval', 'Tally', 'Actions'].map((h) => (
-                  <th key={h} className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                    {h}
-                  </th>
+                  <th key={h}>{h}</th>
                 ))}
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody>
               {isLoading && (
                 <tr><td colSpan={9} className="px-4 py-8 text-center text-slate-400">Loading…</td></tr>
               )}
               {!isLoading && filtered.length === 0 && (
-                <tr><td colSpan={9} className="px-4 py-8 text-center text-slate-400">No vouchers yet. Generate them from the Transactions page.</td></tr>
+                <tr>
+                  <td colSpan={9}>
+                    <EmptyState icon={FileCheck} title="No vouchers yet" description="Generate them from the Transactions page." />
+                  </td>
+                </tr>
               )}
               {filtered.map((v: Voucher) => {
                 const isOpen = expanded.has(v.voucher_id)
                 return (
                   <Fragment key={v.voucher_id}>
-                    <tr className="hover:bg-slate-50">
-                      <td className="px-3 py-3">
+                    <tr>
+                      <td className="px-3">
                         <button
                           onClick={() => toggleExpand(v.voucher_id)}
-                          className="rounded p-1 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700"
+                          className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-700"
                           title="Show ledger entries"
+                          aria-label="Show ledger entries"
                         >
                           {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                         </button>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-slate-700">{v.voucher_date}</td>
-                      <td className="whitespace-nowrap px-4 py-3">
+                      <td className="whitespace-nowrap text-slate-700">{v.voucher_date}</td>
+                      <td className="whitespace-nowrap">
                         <span className="badge badge-blue">{v.voucher_type}</span>
                       </td>
-                      <td className="max-w-xs truncate px-4 py-3 text-slate-800" title={v.narration ?? ''}>
+                      <td className="max-w-xs truncate text-slate-800" title={v.narration ?? ''}>
                         {v.narration ?? '—'}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-slate-900">
+                      <td className="whitespace-nowrap text-right font-semibold tabular-nums text-slate-900">
                         ₹{Number(v.total_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                       </td>
-                      <td className="px-4 py-3">
+                      <td>
                         <span className={v.is_balanced ? 'badge badge-green' : 'badge badge-red'}>
+                          <span className="badge-dot" aria-hidden />
                           {v.is_balanced ? 'Balanced' : 'Unbalanced'}
                         </span>
                       </td>
-                      <td className="px-4 py-3">
+                      <td>
                         <span
                           className={clsx('badge', {
                             'badge-yellow': v.approval_status === 'PENDING',
@@ -286,10 +397,11 @@ export default function Vouchers() {
                             'badge-red': v.approval_status === 'REJECTED',
                           })}
                         >
+                          <span className="badge-dot" aria-hidden />
                           {v.approval_status}
                         </span>
                       </td>
-                      <td className="px-4 py-3">
+                      <td>
                         <span
                           className={clsx('badge', {
                             'badge-gray': v.import_status === 'PENDING',
@@ -298,16 +410,18 @@ export default function Vouchers() {
                             'badge-yellow': v.import_status === 'PARTIAL',
                           })}
                         >
+                          <span className="badge-dot" aria-hidden />
                           {v.import_status}
                         </span>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3">
+                      <td className="whitespace-nowrap">
                         <div className="flex items-center gap-1">
                           {v.approval_status !== 'APPROVED' && (
                             <button
                               onClick={() => handleApprove(v.voucher_id)}
-                              className="rounded p-1 text-emerald-600 hover:bg-emerald-50"
+                              className="grid h-8 w-8 place-items-center rounded-lg text-emerald-600 transition-colors hover:bg-emerald-50"
                               title="Approve"
+                              aria-label="Approve voucher"
                             >
                               <Check className="h-4 w-4" />
                             </button>
@@ -315,16 +429,18 @@ export default function Vouchers() {
                           {v.approval_status !== 'REJECTED' && (
                             <button
                               onClick={() => handleReject(v.voucher_id)}
-                              className="rounded p-1 text-amber-600 hover:bg-amber-50"
+                              className="grid h-8 w-8 place-items-center rounded-lg text-amber-600 transition-colors hover:bg-amber-50"
                               title="Reject"
+                              aria-label="Reject voucher"
                             >
                               <X className="h-4 w-4" />
                             </button>
                           )}
                           <button
                             onClick={() => handleDelete(v.voucher_id)}
-                            className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
                             title="Delete"
+                            aria-label="Delete voucher"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>
@@ -338,17 +454,17 @@ export default function Vouchers() {
                             <table className="w-full text-xs">
                               <thead className="border-b border-slate-100 bg-slate-50 text-slate-500">
                                 <tr>
-                                  <th className="px-3 py-2 text-left font-medium">Ledger</th>
-                                  <th className="px-3 py-2 text-right font-medium">Debit (Dr)</th>
-                                  <th className="px-3 py-2 text-right font-medium">Credit (Cr)</th>
+                                  <th className="px-3 py-2 text-left font-semibold">Ledger</th>
+                                  <th className="px-3 py-2 text-right font-semibold">Debit (Dr)</th>
+                                  <th className="px-3 py-2 text-right font-semibold">Credit (Cr)</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y divide-slate-100">
                                 {v.entries.map((e, i) => (
                                   <tr key={i}>
                                     <td className="px-3 py-2 font-medium text-slate-800">{e.ledger}</td>
-                                    <td className="px-3 py-2 text-right text-red-600">{e.debit !== '0.00' ? `₹${e.debit}` : '—'}</td>
-                                    <td className="px-3 py-2 text-right text-emerald-600">{e.credit !== '0.00' ? `₹${e.credit}` : '—'}</td>
+                                    <td className="px-3 py-2 text-right tabular-nums text-rose-600">{e.debit !== '0.00' ? `₹${e.debit}` : '—'}</td>
+                                    <td className="px-3 py-2 text-right tabular-nums text-emerald-600">{e.credit !== '0.00' ? `₹${e.credit}` : '—'}</td>
                                   </tr>
                                 ))}
                               </tbody>

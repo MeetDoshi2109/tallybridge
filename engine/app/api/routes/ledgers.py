@@ -5,17 +5,18 @@ DELETE /api/v1/ledgers/{id}     – delete a ledger
 POST   /api/v1/ledgers/sync     – sync ledgers from Tally
 GET    /api/v1/mappings         – list mapping rules
 POST   /api/v1/mappings         – create mapping rule
+PATCH  /api/v1/mappings/{id}    – update mapping rule
 DELETE /api/v1/mappings/{id}    – delete mapping rule
 """
 import uuid
 
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 
 from app.api.dependencies import get_db, require_auth
-from app.database.models import Ledger, LedgerMapping
-from app.core.exceptions import NotFoundError
+from app.database.models import Ledger, LedgerMapping, VoucherEntry
+from app.core.exceptions import NotFoundError, ValidationError
 
 router = APIRouter(tags=["ledgers"], dependencies=[Depends(require_auth)])
 
@@ -69,6 +70,26 @@ async def delete_ledger(ledger_id: str, db: AsyncSession = Depends(get_db)):
     ledger = (await db.execute(select(Ledger).where(Ledger.id == ledger_id))).scalar_one_or_none()
     if not ledger:
         raise NotFoundError("Ledger", ledger_id)
+
+    # Refuse (with a helpful message) when the ledger is still in use, otherwise the
+    # delete would fail with an obscure database error.
+    rule_count = (
+        await db.execute(select(func.count(LedgerMapping.id)).where(LedgerMapping.ledger_id == ledger_id))
+    ).scalar() or 0
+    entry_count = (
+        await db.execute(select(func.count(VoucherEntry.id)).where(VoucherEntry.ledger_id == ledger_id))
+    ).scalar() or 0
+    blockers = []
+    if rule_count:
+        blockers.append(f"{rule_count} mapping rule(s)")
+    if entry_count:
+        blockers.append(f"{entry_count} voucher entr{'y' if entry_count == 1 else 'ies'}")
+    if blockers:
+        raise ValidationError(
+            f"'{ledger.ledger_name}' is still used by {' and '.join(blockers)}. "
+            "Remove or reassign those first, then delete the ledger."
+        )
+
     await db.delete(ledger)
     await db.commit()
     return _ok({"deleted": ledger_id})
@@ -116,9 +137,23 @@ async def create_mapping(body: dict, db: AsyncSession = Depends(get_db)):
     if not pattern or not ledger_id or not company_id:
         return {"success": False, "data": None, "error": {"code": "INVALID_INPUT", "message": "company_id, narration_pattern, and ledger_id are required."}, "request_id": str(uuid.uuid4())}
 
+    pattern = pattern.upper()
+    duplicate = (
+        await db.execute(
+            select(LedgerMapping).where(
+                LedgerMapping.company_id == company_id,
+                func.upper(LedgerMapping.narration_pattern) == pattern,
+            )
+        )
+    ).scalars().first()
+    if duplicate:
+        raise ValidationError(
+            f"A rule for '{pattern}' already exists. Edit that rule instead of adding a duplicate."
+        )
+
     mapping = LedgerMapping(
         company_id=company_id,
-        narration_pattern=pattern.upper(),
+        narration_pattern=pattern,
         ledger_id=ledger_id,
         confidence=int(body.get("confidence", 100)),
     )
@@ -126,6 +161,44 @@ async def create_mapping(body: dict, db: AsyncSession = Depends(get_db)):
     await db.commit()
     await db.refresh(mapping)
     return _ok({"id": mapping.id})
+
+
+@router.patch("/mappings/{mapping_id}")
+async def update_mapping(mapping_id: str, body: dict, db: AsyncSession = Depends(get_db)):
+    mapping = (await db.execute(select(LedgerMapping).where(LedgerMapping.id == mapping_id))).scalar_one_or_none()
+    if not mapping:
+        raise NotFoundError("LedgerMapping", mapping_id)
+
+    if "narration_pattern" in body:
+        pattern = (body.get("narration_pattern") or "").strip()
+        if not pattern:
+            raise ValidationError("Narration pattern cannot be empty.")
+        pattern = pattern.upper()
+        duplicate = (
+            await db.execute(
+                select(LedgerMapping).where(
+                    LedgerMapping.company_id == mapping.company_id,
+                    func.upper(LedgerMapping.narration_pattern) == pattern,
+                    LedgerMapping.id != mapping_id,
+                )
+            )
+        ).scalars().first()
+        if duplicate:
+            raise ValidationError(f"Another rule for '{pattern}' already exists.")
+        mapping.narration_pattern = pattern
+    if body.get("ledger_id"):
+        mapping.ledger_id = body["ledger_id"]
+    if body.get("confidence") is not None:
+        mapping.confidence = int(body["confidence"])
+
+    await db.commit()
+    return _ok({
+        "id": mapping.id,
+        "company_id": mapping.company_id,
+        "narration_pattern": mapping.narration_pattern,
+        "ledger_id": mapping.ledger_id,
+        "confidence": mapping.confidence,
+    })
 
 
 @router.delete("/mappings/{mapping_id}")

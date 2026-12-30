@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Building2, Plus, Trash2, Database, PlugZap } from 'lucide-react'
+import { Building2, Plus, Trash2, Database, PlugZap, Settings2, Loader2, CheckCircle2, AlertCircle, ExternalLink } from 'lucide-react'
 import toast from 'react-hot-toast'
-import { clsx } from 'clsx'
 import { api } from '../../services/api'
 import { companiesService } from '../../services/companies'
 import { useAppStore } from '../../store/appStore'
+import { PageHeader, SectionCard } from '../../components/ui'
 import type { TallyVersion } from '../../types'
 
 export default function Settings() {
@@ -81,19 +81,20 @@ export default function Settings() {
   })
 
   return (
-    <div className="max-w-3xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold text-slate-900">Settings</h1>
-        <p className="text-sm text-slate-500">Manage companies, Tally connection settings, and local database backups.</p>
-      </div>
+    <div className="mx-auto max-w-4xl space-y-6">
+      <PageHeader
+        eyebrow="Workspace"
+        title="Settings"
+        description="Manage companies, Tally connection settings, and local database backups."
+        icon={Settings2}
+      />
 
       {/* Company Management */}
-      <div className="card space-y-4">
-        <div className="flex items-center gap-2">
-          <Building2 className="h-5 w-5 text-brand-600" />
-          <h2 className="text-base font-semibold text-slate-900">Companies</h2>
-        </div>
-
+      <SectionCard
+        icon={Building2}
+        title="Companies"
+        description="Add a company or switch the active one. Connecting to Tally imports them automatically."
+      >
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -101,49 +102,62 @@ export default function Settings() {
           }}
           className="grid grid-cols-1 gap-3 sm:grid-cols-3"
         >
-          <input
-            type="text"
-            placeholder="Company name"
-            value={newCompanyName}
-            onChange={(e) => setNewCompanyName(e.target.value)}
-            className="input"
-            required
-          />
-          <select
-            value={newTallyVersion}
-            onChange={(e) => setNewTallyVersion(e.target.value as TallyVersion)}
-            className="input"
-          >
-            <option value="PRIME">TallyPrime</option>
-            <option value="ERP9">Tally.ERP 9</option>
-          </select>
-          <button type="submit" disabled={createCompanyMutation.isPending} className="btn-primary">
-            <Plus className="h-4 w-4" />
-            Add Company
-          </button>
+          <div className="sm:col-span-1">
+            <label htmlFor="company-name" className="label">Company name</label>
+            <input
+              id="company-name"
+              type="text"
+              placeholder="e.g. Acme Traders Pvt Ltd"
+              value={newCompanyName}
+              onChange={(e) => setNewCompanyName(e.target.value)}
+              className="input"
+              required
+            />
+          </div>
+          <div className="sm:col-span-1">
+            <label htmlFor="company-version" className="label">Tally version</label>
+            <select
+              id="company-version"
+              value={newTallyVersion}
+              onChange={(e) => setNewTallyVersion(e.target.value as TallyVersion)}
+              className="input"
+            >
+              <option value="PRIME">TallyPrime</option>
+              <option value="ERP9">Tally.ERP 9</option>
+            </select>
+          </div>
+          <div className="flex items-end">
+            <button type="submit" disabled={createCompanyMutation.isPending} className="btn-primary w-full">
+              {createCompanyMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+              Add Company
+            </button>
+          </div>
         </form>
 
-        <div className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+        <div className="mt-4 divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200">
           {companies.map((c) => {
             const isActive = activeCompany?.id === c.id
             return (
-              <div key={c.id} className="flex items-center justify-between px-4 py-3">
-                <div>
-                  <p className="text-sm font-medium text-slate-900">
-                    {c.name}
-                    {isActive && <span className="ml-2 badge badge-blue">Active</span>}
+              <div key={c.id} className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-slate-50/70">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-2 text-sm font-medium text-slate-900">
+                    <span className="truncate">{c.name}</span>
+                    {isActive && <span className="badge badge-blue">Active</span>}
                   </p>
-                  <p className="text-xs text-slate-500">{c.tally_version === 'PRIME' ? 'TallyPrime XML' : 'Tally.ERP 9 XML'}</p>
+                  <p className="text-xs text-slate-500">
+                    {c.tally_version === 'PRIME' ? 'TallyPrime XML' : 'Tally.ERP 9 XML'}
+                  </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex shrink-0 items-center gap-2">
                   {!isActive && (
-                    <button onClick={() => setActiveCompany(c)} className="btn-secondary px-3 py-1.5 text-xs">
+                    <button onClick={() => setActiveCompany(c)} className="btn-secondary btn-sm">
                       Switch
                     </button>
                   )}
                   <button
                     onClick={() => deleteCompanyMutation.mutate(c.id)}
-                    className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                    className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                    aria-label={`Delete ${c.name}`}
                     title="Delete company"
                   >
                     <Trash2 className="h-4 w-4" />
@@ -153,60 +167,96 @@ export default function Settings() {
             )
           })}
           {companies.length === 0 && (
-            <p className="px-4 py-6 text-center text-sm text-slate-400">No companies configured yet.</p>
+            <div className="px-4 py-10 text-center">
+              <Building2 className="mx-auto h-7 w-7 text-slate-300" />
+              <p className="mt-2 text-sm font-medium text-slate-600">No companies yet</p>
+              <p className="text-xs text-slate-400">Add one above, or connect to Tally to import them automatically.</p>
+            </div>
           )}
         </div>
-      </div>
+      </SectionCard>
 
       {/* Tally Connection */}
-      <div className="card space-y-4">
-        <div className="flex items-center gap-2">
-          <PlugZap className="h-5 w-5 text-brand-600" />
-          <h2 className="text-base font-semibold text-slate-900">Tally Connection</h2>
-        </div>
+      <SectionCard
+        icon={PlugZap}
+        title="Tally Connection"
+        description="Point TallyBridge at the Tally instance running on this machine."
+      >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">Host</label>
-            <input className="input" value={tallyHost} onChange={(e) => setTallyHost(e.target.value)} />
+            <label htmlFor="tally-host" className="label">Host</label>
+            <input
+              id="tally-host"
+              className="input"
+              value={tallyHost}
+              onChange={(e) => setTallyHost(e.target.value)}
+            />
+            <p className="field-hint">Use 127.0.0.1 when Tally runs on this computer.</p>
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">Port</label>
-            <input className="input" value={tallyPort} onChange={(e) => setTallyPort(e.target.value)} />
+            <label htmlFor="tally-port" className="label">Port</label>
+            <input
+              id="tally-port"
+              className="input"
+              value={tallyPort}
+              onChange={(e) => setTallyPort(e.target.value)}
+            />
+            <p className="field-hint">Default XML/HTTP port is 9000.</p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
             onClick={() => connectMutation.mutate()}
             disabled={connectMutation.isPending}
             className="btn-primary"
           >
+            {connectMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <PlugZap className="h-4 w-4" />}
             {connectMutation.isPending ? 'Testing…' : 'Test Connection'}
           </button>
-          {tallyInfo && <span className={clsx('text-sm font-medium text-emerald-600')}>{tallyInfo}</span>}
+          {tallyInfo && (
+            <span className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-600">
+              <CheckCircle2 className="h-4 w-4" />
+              {tallyInfo}
+            </span>
+          )}
         </div>
-      </div>
+        <div className="mt-3 flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-xs text-slate-500">
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+          <span>
+            If the connection fails, confirm TallyPrime / ERP 9 is open with a company loaded and the XML/HTTP interface
+            enabled (F1 → Settings → Advanced Configuration).
+          </span>
+        </div>
+      </SectionCard>
 
       {/* Backup & API info */}
-      <div className="card space-y-4">
-        <div className="flex items-center gap-2">
-          <Database className="h-5 w-5 text-brand-600" />
-          <h2 className="text-base font-semibold text-slate-900">Database &amp; API</h2>
-        </div>
+      <SectionCard
+        icon={Database}
+        title="Database & API"
+        description="Local SQLite persistence with an interactive API explorer."
+      >
         <p className="text-sm text-slate-500">
           FastAPI backend running with SQLite persistence. Interactive API docs are available at{' '}
-          <a href="/docs" target="_blank" rel="noreferrer" className="font-medium text-brand-600 hover:underline">
+          <a
+            href="/docs"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 font-medium text-brand-600 hover:underline"
+          >
             /docs
+            <ExternalLink className="h-3 w-3" />
           </a>{' '}
-          (or <code>http://127.0.0.1:8765/docs</code>).
+          (or <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">http://127.0.0.1:8765/docs</code>).
         </p>
         <button
           onClick={() => backupMutation.mutate()}
           disabled={backupMutation.isPending}
-          className="btn-secondary"
+          className="btn-secondary mt-4"
         >
+          {backupMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Database className="h-4 w-4" />}
           {backupMutation.isPending ? 'Creating backup…' : 'Create Database Backup'}
         </button>
-      </div>
+      </SectionCard>
     </div>
   )
 }

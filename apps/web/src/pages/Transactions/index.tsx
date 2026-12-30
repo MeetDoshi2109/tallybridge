@@ -6,6 +6,7 @@ import { clsx } from 'clsx'
 import { transactionsService, Transaction, PartyGroup } from '../../services/transactions'
 import { useAppStore } from '../../store/appStore'
 import { api } from '../../services/api'
+import { PageHeader, EmptyState } from '../../components/ui'
 
 function statusBadge(status: string) {
   return clsx('badge', {
@@ -265,68 +266,68 @@ export default function Transactions() {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-slate-900">Transactions ({filtered.length})</h1>
-          <p className="text-sm text-slate-500">
-            Smart Contra ({counts.Contra}) · Payment ({counts.Payment}) · Receipt ({counts.Receipt}) auto-detection
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button onClick={handleAutoClassify} disabled={busy || transactions.length === 0} className="btn-secondary">
-            <Sparkles className="h-4 w-4 text-brand-600" />
-            Auto-Classify
-          </button>
-          <div className="relative">
-            <button
-              onClick={() => setExportOpen((v) => !v)}
-              disabled={transactions.length === 0}
-              className="btn-secondary"
-            >
-              <Download className="h-4 w-4" />
-              Export
-              <ChevronDown className={clsx('h-3.5 w-3.5 transition-transform', exportOpen && 'rotate-180')} />
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Workspace"
+        title="Transactions"
+        description={`${filtered.length} of ${transactions.length} shown · Contra ${counts.Contra} · Payment ${counts.Payment} · Receipt ${counts.Receipt} auto-detected`}
+        icon={List}
+        actions={
+          <>
+            <button onClick={handleAutoClassify} disabled={busy || transactions.length === 0} className="btn-secondary">
+              <Sparkles className="h-4 w-4 text-brand-600" />
+              Auto-Classify
             </button>
-            {exportOpen && (
-              <>
-                <div className="fixed inset-0 z-10" onClick={() => setExportOpen(false)} />
-                <div className="absolute right-0 z-20 mt-1 w-40 overflow-hidden rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
-                  {([
-                    { fmt: 'csv', label: 'CSV', Icon: FileText },
-                    { fmt: 'excel', label: 'Excel', Icon: FileSpreadsheet },
-                    { fmt: 'pdf', label: 'PDF', Icon: FileText },
-                    { fmt: 'json', label: 'JSON', Icon: FileJson },
-                  ] as const).map(({ fmt, label, Icon }) => (
-                    <button
-                      key={fmt}
-                      onClick={() => handleExport(fmt)}
-                      className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
-                    >
-                      <Icon className="h-4 w-4 text-slate-400" />
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-          </div>
-          <button onClick={handleOneClickPipeline} disabled={busy || transactions.length === 0} className="btn-primary">
-            <Zap className="h-4 w-4" />
-            {selected.size > 0 ? `Approve & Generate (${selected.size})` : '1-Click Approve & Generate'}
-          </button>
-        </div>
-      </div>
+            <div className="relative">
+              <button
+                onClick={() => setExportOpen((v) => !v)}
+                disabled={transactions.length === 0}
+                className="btn-secondary"
+              >
+                <Download className="h-4 w-4" />
+                Export
+                <ChevronDown className={clsx('h-3.5 w-3.5 transition-transform', exportOpen && 'rotate-180')} />
+              </button>
+              {exportOpen && (
+                <>
+                  <div className="fixed inset-0 z-10" onClick={() => setExportOpen(false)} />
+                  <div className="absolute right-0 z-20 mt-1 w-40 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 shadow-pop">
+                    {([
+                      { fmt: 'csv', label: 'CSV', Icon: FileText },
+                      { fmt: 'excel', label: 'Excel', Icon: FileSpreadsheet },
+                      { fmt: 'pdf', label: 'PDF', Icon: FileText },
+                      { fmt: 'json', label: 'JSON', Icon: FileJson },
+                    ] as const).map(({ fmt, label, Icon }) => (
+                      <button
+                        key={fmt}
+                        onClick={() => handleExport(fmt)}
+                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 transition-colors hover:bg-slate-50"
+                      >
+                        <Icon className="h-4 w-4 text-slate-400" />
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+            <button onClick={handleOneClickPipeline} disabled={busy || transactions.length === 0} className="btn-primary">
+              <Zap className="h-4 w-4" />
+              {selected.size > 0 ? `Approve & Generate (${selected.size})` : '1-Click Approve & Generate'}
+            </button>
+          </>
+        }
+      />
 
       {/* View Switcher + Filters */}
-      <div className="card space-y-3 p-4">
+      <div className="card space-y-4 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
             <button
               onClick={() => setViewMode('LIST')}
               className={clsx(
-                'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-                viewMode === 'LIST' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                viewMode === 'LIST' ? 'bg-white text-slate-900 shadow-xs ring-1 ring-inset ring-slate-200' : 'text-slate-600 hover:text-slate-900'
               )}
             >
               <List className="h-3.5 w-3.5" />
@@ -335,8 +336,8 @@ export default function Transactions() {
             <button
               onClick={() => setViewMode('GROUPED')}
               className={clsx(
-                'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors',
-                viewMode === 'GROUPED' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                viewMode === 'GROUPED' ? 'bg-white text-slate-900 shadow-xs ring-1 ring-inset ring-slate-200' : 'text-slate-600 hover:text-slate-900'
               )}
             >
               <Layers className="h-3.5 w-3.5" />
@@ -347,7 +348,7 @@ export default function Transactions() {
           {viewMode === 'LIST' && (
             <button
               onClick={() => setShowRaw((v) => !v)}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-brand-600"
+              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-slate-600 transition-colors hover:text-brand-600"
             >
               {showRaw ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
               {showRaw ? 'Hide raw narration' : 'Show raw bank narration'}
@@ -355,7 +356,7 @@ export default function Transactions() {
           )}
 
           {viewMode === 'GROUPED' && (
-            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
               <input
                 type="checkbox"
                 checked={rememberRule}
@@ -370,7 +371,7 @@ export default function Transactions() {
         {viewMode === 'LIST' && (
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-6">
             <div className="relative lg:col-span-2">
-              <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 placeholder="Search narration, ledger, mode…"
@@ -383,7 +384,7 @@ export default function Transactions() {
               value={voucherFilter}
               onChange={(e) => setVoucherFilter(e.target.value)}
               className="input"
-              aria-label="Voucher Type"
+              aria-label="Voucher type"
             >
               <option value="ALL">All Voucher Types</option>
               <option value="Payment">Payment ({counts.Payment})</option>
@@ -396,6 +397,7 @@ export default function Transactions() {
               value={minAmount}
               onChange={(e) => setMinAmount(e.target.value)}
               className="input"
+              aria-label="Minimum amount"
             />
             <input
               type="number"
@@ -403,8 +405,14 @@ export default function Transactions() {
               value={maxAmount}
               onChange={(e) => setMaxAmount(e.target.value)}
               className="input"
+              aria-label="Maximum amount"
             />
-            <select value={sortBy} onChange={(e) => setSortBy(e.target.value as typeof sortBy)} className="input">
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+              className="input"
+              aria-label="Sort by"
+            >
               <option value="DATE_DESC">Date: Newest</option>
               <option value="DATE_ASC">Date: Oldest</option>
               <option value="AMT_DESC">Amount: High → Low</option>
@@ -415,17 +423,15 @@ export default function Transactions() {
         )}
 
         {viewMode === 'LIST' && (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
               {['ALL', 'PENDING', 'APPROVED', 'REJECTED'].map((s) => (
                 <button
                   key={s}
                   onClick={() => setStatusFilter(s)}
                   className={clsx(
-                    'rounded-lg px-3 py-1.5 text-xs font-medium transition-colors',
-                    statusFilter === s
-                      ? 'bg-brand-600 text-white'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                    'rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                    statusFilter === s ? 'bg-white text-slate-900 shadow-xs ring-1 ring-inset ring-slate-200' : 'text-slate-600 hover:text-slate-900'
                   )}
                 >
                   {s}
@@ -434,25 +440,25 @@ export default function Transactions() {
             </div>
 
             {selected.size > 0 && (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-slate-700">{selected.size} selected</span>
-                <button onClick={() => handleBulk('APPROVE')} disabled={busy} className="btn-secondary px-3 py-1.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-brand-200 bg-brand-50/60 px-3 py-2">
+                <span className="text-xs font-bold text-brand-700">{selected.size} selected</span>
+                <button onClick={() => handleBulk('APPROVE')} disabled={busy} className="btn-secondary btn-sm">
                   <Check className="h-3.5 w-3.5 text-emerald-600" /> Approve
                 </button>
-                <button onClick={() => handleBulk('REJECT')} disabled={busy} className="btn-secondary px-3 py-1.5 text-xs">
-                  <X className="h-3.5 w-3.5 text-red-600" /> Reject
+                <button onClick={() => handleBulk('REJECT')} disabled={busy} className="btn-secondary btn-sm">
+                  <X className="h-3.5 w-3.5 text-rose-600" /> Reject
                 </button>
                 <select
                   value={bulkLedger}
                   onChange={(e) => setBulkLedger(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700"
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-brand-500 focus:outline-none"
                 >
                   <option value="">Assign ledger…</option>
                   {ledgers.map((l) => (
                     <option key={l.id} value={l.ledger_name}>{l.ledger_name}</option>
                   ))}
                 </select>
-                <button onClick={handleBulkAssign} disabled={busy || !bulkLedger} className="btn-primary px-3 py-1.5 text-xs">
+                <button onClick={handleBulkAssign} disabled={busy || !bulkLedger} className="btn-primary btn-sm">
                   <FilePlus2 className="h-3.5 w-3.5" /> Apply
                 </button>
               </div>
@@ -463,42 +469,47 @@ export default function Transactions() {
 
       {/* GROUPED VIEW (FastInflow Bulk Suspense Clearing) */}
       {viewMode === 'GROUPED' && (
-        <div className="card overflow-hidden p-0">
+        <div className="card-flush">
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50">
+            <table className="data-table">
+              <thead>
                 <tr>
                   {['Party / Simple Narration', 'Entries', 'Voucher Type', 'Total Debit', 'Total Credit', 'Assigned Ledger (Apply to All)'].map((h) => (
-                    <th key={h} className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                      {h}
-                    </th>
+                    <th key={h}>{h}</th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {loadingGroups && (
                   <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">Grouping transactions…</td></tr>
                 )}
+                {!loadingGroups && groups.length === 0 && (
+                  <tr>
+                    <td colSpan={6}>
+                      <EmptyState icon={Layers} title="No groups to clear" description="Extract transactions first, then group them here by party." />
+                    </td>
+                  </tr>
+                )}
                 {!loadingGroups && groups.map((g) => (
-                  <tr key={g.group_name} className="hover:bg-slate-50">
-                    <td className="px-4 py-3 font-medium text-slate-800">{g.group_name}</td>
-                    <td className="px-4 py-3">
+                  <tr key={g.group_name}>
+                    <td className="font-medium text-slate-800">{g.group_name}</td>
+                    <td>
                       <span className="badge badge-blue">{g.count} txns</span>
                     </td>
-                    <td className="px-4 py-3">
+                    <td>
                       <span className={voucherBadge(g.voucher_type)}>{g.voucher_type}</span>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-rose-600">
+                    <td className="whitespace-nowrap text-right font-semibold tabular-nums text-rose-600">
                       {g.total_debit !== '0.00' ? `₹${Number(g.total_debit).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-emerald-600">
+                    <td className="whitespace-nowrap text-right font-semibold tabular-nums text-emerald-600">
                       {g.total_credit !== '0.00' ? `₹${Number(g.total_credit).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
                     </td>
-                    <td className="px-4 py-3">
+                    <td>
                       <select
                         value={g.suggested_ledger}
                         onChange={(e) => handleGroupAssign(g, e.target.value)}
-                        className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-brand-500 focus:outline-none"
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-brand-500 focus:outline-none"
                       >
                         {!ledgers.some((l) => l.ledger_name === g.suggested_ledger) && (
                           <option value={g.suggested_ledger}>{g.suggested_ledger}</option>
@@ -518,65 +529,69 @@ export default function Transactions() {
 
       {/* LIST VIEW */}
       {viewMode === 'LIST' && (
-        <div className="card overflow-hidden p-0">
+        <div className="card-flush">
           <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <th className="w-10 px-4 py-3">
-                    <input type="checkbox" checked={allSelected} onChange={toggleAll} className="rounded border-slate-300" />
+                  <th className="w-10">
+                    <input type="checkbox" checked={allSelected} onChange={toggleAll} className="rounded border-slate-300" aria-label="Select all" />
                   </th>
                   {['Date', 'Type', 'Mode', 'Narration', 'Debit', 'Credit', 'Ledger', 'Bank / Account', 'Status', 'Actions'].map((h) => (
-                    <th key={h} className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-slate-500">
-                      {h}
-                    </th>
+                    <th key={h}>{h}</th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {isLoading && (
                   <tr><td colSpan={11} className="px-4 py-8 text-center text-slate-400">Loading…</td></tr>
                 )}
                 {!isLoading && filtered.length === 0 && (
-                  <tr><td colSpan={11} className="px-4 py-8 text-center text-slate-400">No transactions match your filters.</td></tr>
+                  <tr>
+                    <td colSpan={11}>
+                      <EmptyState icon={List} title="No transactions match your filters" description="Try clearing the search or widening the amount range." />
+                    </td>
+                  </tr>
                 )}
                 {filtered.map((t) => {
                   const currentLedger = t.approved_ledger || t.suggested_ledger || ''
                   const simpleText = t.narration_cleaned || t.narration
                   return (
-                    <tr key={t.transaction_id} className="hover:bg-slate-50">
-                      <td className="px-4 py-3">
+                    <tr key={t.transaction_id}>
+                      <td>
                         <input
                           type="checkbox"
                           checked={selected.has(t.transaction_id)}
                           onChange={() => toggleOne(t.transaction_id)}
                           className="rounded border-slate-300"
+                          aria-label="Select transaction"
                         />
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-slate-700">{t.transaction_date}</td>
-                      <td className="whitespace-nowrap px-4 py-3">
+                      <td className="whitespace-nowrap text-slate-700">{t.transaction_date}</td>
+                      <td className="whitespace-nowrap">
                         <span className={voucherBadge(t.voucher_type)}>{t.voucher_type}</span>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3">
+                      <td className="whitespace-nowrap">
                         <span className={modeBadge(t.payment_mode)}>{t.payment_mode || 'OTHER'}</span>
                       </td>
-                      <td className="max-w-sm px-4 py-3" title={t.narration}>
+                      <td className="max-w-sm" title={t.narration}>
                         <p className="truncate font-medium text-slate-800">{simpleText}</p>
                         {showRaw && t.narration !== simpleText && (
                           <p className="mt-0.5 truncate font-mono text-[11px] text-slate-400">{t.narration}</p>
                         )}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-rose-600">
+                      <td className="whitespace-nowrap text-right font-semibold tabular-nums text-rose-600">
                         {t.debit_amount !== '0.00' ? `₹${Number(t.debit_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right font-semibold tabular-nums text-emerald-600">
+                      <td className="whitespace-nowrap text-right font-semibold tabular-nums text-emerald-600">
                         {t.credit_amount !== '0.00' ? `₹${Number(t.credit_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
                       </td>
-                      <td className="px-4 py-3">
+                      <td>
                         <select
                           value={currentLedger}
                           onChange={(e) => handleLedgerChange(t, e.target.value)}
-                          className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-brand-500 focus:outline-none"
+                          className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-brand-500 focus:outline-none"
+                          aria-label="Assigned ledger"
                         >
                           <option value="">Select ledger…</option>
                           {currentLedger && !ledgers.some((l) => l.ledger_name === currentLedger) && (
@@ -587,7 +602,7 @@ export default function Transactions() {
                           ))}
                         </select>
                       </td>
-                      <td className="px-4 py-3 text-slate-600">
+                      <td className="text-slate-600">
                         {t.bank_name || t.account_number ? (
                           <div>
                             <div className="font-medium text-slate-800">{t.bank_name || '—'}</div>
@@ -599,16 +614,20 @@ export default function Transactions() {
                           <span className="text-slate-300">—</span>
                         )}
                       </td>
-                      <td className="px-4 py-3">
-                        <span className={statusBadge(t.approval_status)}>{t.approval_status}</span>
+                      <td>
+                        <span className={statusBadge(t.approval_status)}>
+                          <span className="badge-dot" aria-hidden />
+                          {t.approval_status}
+                        </span>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3">
+                      <td className="whitespace-nowrap">
                         <div className="flex items-center gap-1">
                           {t.approval_status !== 'APPROVED' && (
                             <button
                               onClick={() => handleStatus(t, 'APPROVED')}
-                              className="rounded p-1 text-emerald-600 hover:bg-emerald-50"
+                              className="grid h-8 w-8 place-items-center rounded-lg text-emerald-600 transition-colors hover:bg-emerald-50"
                               title="Approve"
+                              aria-label="Approve transaction"
                             >
                               <Check className="h-4 w-4" />
                             </button>
@@ -616,16 +635,18 @@ export default function Transactions() {
                           {t.approval_status !== 'REJECTED' && (
                             <button
                               onClick={() => handleStatus(t, 'REJECTED')}
-                              className="rounded p-1 text-amber-600 hover:bg-amber-50"
+                              className="grid h-8 w-8 place-items-center rounded-lg text-amber-600 transition-colors hover:bg-amber-50"
                               title="Reject"
+                              aria-label="Reject transaction"
                             >
                               <X className="h-4 w-4" />
                             </button>
                           )}
                           <button
                             onClick={() => handleDelete(t.transaction_id)}
-                            className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
                             title="Delete"
+                            aria-label="Delete transaction"
                           >
                             <Trash2 className="h-4 w-4" />
                           </button>

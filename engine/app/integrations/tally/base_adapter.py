@@ -46,6 +46,16 @@ class TallyAdapter(ABC):
         Never infer success from an HTTP 200 alone.
         """
 
+    async def create_ledgers(self, ledgers: list, company_name: str | None = None) -> dict:
+        """
+        Create/update ledger masters only, returning Tally's normalised response.
+
+        Sent as a standalone request (separate from voucher import) so master
+        CREATED counts never contaminate an individual voucher's result.
+        Default is a no-op; adapters that support master import override this.
+        """
+        return {}
+
     @abstractmethod
     async def parse_response(self, response_text: str) -> dict:
         """Parse Tally's XML/JSON response into a normalised result dict."""
