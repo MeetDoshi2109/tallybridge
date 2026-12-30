@@ -41,6 +41,14 @@ async def init_db() -> None:
         if "account_number" not in cols:
             await conn.execute(text("ALTER TABLE uploaded_files ADD COLUMN account_number VARCHAR"))
 
+        # vouchers.file_id lets vouchers be grouped by the upload they came from.
+        vcols = {
+            row[1]
+            for row in (await conn.execute(text("PRAGMA table_info(vouchers)"))).fetchall()
+        }
+        if "file_id" not in vcols:
+            await conn.execute(text("ALTER TABLE vouchers ADD COLUMN file_id VARCHAR"))
+
     # Seed default organisation, company, and common Tally ledgers on first boot
     async with AsyncSessionLocal() as session:
         existing_org = (await session.execute(select(models.Organisation).limit(1))).scalar_one_or_none()
@@ -75,6 +83,32 @@ async def init_db() -> None:
             for name, group in starter_ledgers:
                 session.add(models.Ledger(company_id=company.id, ledger_name=name, parent_group=group))
             await session.commit()
+
+    # Backfill vouchers.file_id for rows created before the column existed, so
+    # past uploads keep their file grouping. Vouchers share their source
+    # transaction's idempotency key ("vchr|<tx key>"), which is how we recover it.
+    async with AsyncSessionLocal() as session:
+        orphans = (
+            await session.execute(
+                text("SELECT id, idempotency_key FROM vouchers WHERE file_id IS NULL")
+            )
+        ).fetchall()
+        for voucher_id, idem_key in orphans:
+            if not idem_key or not str(idem_key).startswith("vchr|"):
+                continue
+            tx_key = str(idem_key)[len("vchr|"):]
+            file_id = (
+                await session.execute(
+                    text("SELECT file_id FROM transactions WHERE idempotency_key = :k"),
+                    {"k": tx_key},
+                )
+            ).scalar_one_or_none()
+            if file_id:
+                await session.execute(
+                    text("UPDATE vouchers SET file_id = :f WHERE id = :v"),
+                    {"f": file_id, "v": voucher_id},
+                )
+        await session.commit()
 
 
 async def get_db():

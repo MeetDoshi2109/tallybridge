@@ -18,6 +18,9 @@ export default function Settings() {
   const [tallyHost, setTallyHost] = useState('127.0.0.1')
   const [tallyPort, setTallyPort] = useState('9000')
   const [tallyInfo, setTallyInfo] = useState<string | null>(null)
+  const [connectSummary, setConnectSummary] = useState<
+    { company_id: string; company_name: string; files: number; transactions: number; vouchers: number }[]
+  >([])
 
   const { data: companies = [] } = useQuery({
     queryKey: ['companies'],
@@ -50,23 +53,43 @@ export default function Settings() {
     onSuccess: async (res) => {
       const data = res.data?.data ?? {}
       const imported: string[] = data.imported ?? []
+      const existing: string[] = data.existing ?? []
+      const summary = (data.data_summary ?? []) as {
+        company_id: string
+        company_name: string
+        files: number
+        transactions: number
+        vouchers: number
+      }[]
       const label = `Connected to Tally at ${tallyHost}:${tallyPort}`
 
       await queryClient.invalidateQueries({ queryKey: ['companies'] })
+      // Refresh the workspace queries so previously-uploaded data shows right away.
+      queryClient.invalidateQueries({ queryKey: ['files'] })
+      queryClient.invalidateQueries({ queryKey: ['transactions'] })
+      queryClient.invalidateQueries({ queryKey: ['vouchers'] })
+
+      setConnectSummary(summary)
+      const savedFiles = summary.reduce((n, s) => n + s.files, 0)
+      const savedTxns = summary.reduce((n, s) => n + s.transactions, 0)
+      const kept = savedFiles
+        ? ` · kept ${savedFiles} past file(s), ${savedTxns} transaction(s)`
+        : ''
 
       if (imported.length > 0) {
         const list = await companiesService.list()
         const match = list.find((c) => imported.includes(c.name))
         if (!activeCompany && (match || list[0])) setActiveCompany(match ?? list[0])
-        setTallyInfo(`${label} · Imported ${imported.length} company(ies) from Tally: ${imported.join(', ')}`)
+        setTallyInfo(`${label} · Imported ${imported.length} company(ies) from Tally: ${imported.join(', ')}${kept}`)
         toast.success(`Connected! Imported ${imported.length} company(ies) from Tally.`)
       } else {
-        setTallyInfo(label)
-        toast.success('Connected to Tally!')
+        setTallyInfo(`${label}${kept}`)
+        toast.success(existing.length ? 'Reconnected — your saved data is intact.' : 'Connected to Tally!')
       }
     },
     onError: () => {
       setTallyInfo(null)
+      setConnectSummary([])
       toast.error('Could not connect to Tally. Make sure TallyPrime/ERP 9 is running locally with XML port enabled.')
     },
   })
@@ -220,6 +243,34 @@ export default function Settings() {
             </span>
           )}
         </div>
+        {connectSummary.length > 0 && (
+          <div className="mt-4 overflow-hidden rounded-xl border border-slate-200">
+            <div className="border-b border-slate-100 bg-slate-50/70 px-4 py-2 text-xs font-semibold text-slate-600">
+              Saved on this machine — kept across reconnects
+            </div>
+            <table className="w-full text-xs">
+              <thead className="border-b border-slate-100 text-slate-500">
+                <tr>
+                  <th className="px-4 py-2 text-left font-semibold">Company</th>
+                  <th className="px-4 py-2 text-right font-semibold">Files</th>
+                  <th className="px-4 py-2 text-right font-semibold">Transactions</th>
+                  <th className="px-4 py-2 text-right font-semibold">Vouchers</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {connectSummary.map((s) => (
+                  <tr key={s.company_id}>
+                    <td className="px-4 py-2 font-medium text-slate-700">{s.company_name}</td>
+                    <td className="px-4 py-2 text-right tabular-nums text-slate-600">{s.files}</td>
+                    <td className="px-4 py-2 text-right tabular-nums text-slate-600">{s.transactions}</td>
+                    <td className="px-4 py-2 text-right tabular-nums text-slate-600">{s.vouchers}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
         <div className="mt-3 flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-xs text-slate-500">
           <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
           <span>

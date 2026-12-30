@@ -360,12 +360,18 @@ async def bulk_assign_ledger(body: dict, db: AsyncSession = Depends(get_db)):
 
 
 @router.get("/transactions/party-summary")
-async def party_summary(company_id: str | None = None, db: AsyncSession = Depends(get_db)):
+async def party_summary(
+    company_id: str | None = None,
+    file_id: str | None = None,
+    db: AsyncSession = Depends(get_db),
+):
     """Group transactions by simple narration / party for FastInflow-style bulk review & suspense clearing."""
     stmt = select(Transaction)
     if company_id:
         file_ids_subq = select(UploadedFile.id).where(UploadedFile.company_id == company_id)
         stmt = stmt.where(Transaction.file_id.in_(file_ids_subq))
+    if file_id:
+        stmt = stmt.where(Transaction.file_id == file_id)
     rows = (await db.execute(stmt)).scalars().all()
 
     groups: dict[str, dict] = {}

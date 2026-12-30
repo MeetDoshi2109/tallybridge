@@ -10,6 +10,7 @@ export interface VoucherEntry {
 export interface Voucher {
   voucher_id: string
   company_id: string
+  file_id: string | null
   voucher_type: string
   voucher_date: string
   narration: string | null

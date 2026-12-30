@@ -44,6 +44,7 @@ class VoucherGenerator:
 
         voucher = Voucher(
             company_id       = company_id,
+            file_id          = tx.file_id,
             voucher_type     = voucher_type,
             voucher_date     = tx.transaction_date,
             narration        = tx.narration_cleaned or tx.narration,

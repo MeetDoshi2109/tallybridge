@@ -12,12 +12,12 @@ import uuid
 from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, func
 
 from app.api.dependencies import get_db, require_auth
 from app.api.routes.companies import ensure_company
 from app.config import settings
-from app.database.models import Voucher, ImportLog, Ledger, Company
+from app.database.models import Voucher, ImportLog, Ledger, Company, UploadedFile, Transaction
 from app.integrations.tally.detector import TallyDetector
 from app.integrations.tally.connection import TallyConnection
 from app.core.exceptions import TallyConnectionError, NotFoundError
@@ -107,6 +107,34 @@ async def connect_tally(body: dict | None = None, db: AsyncSession = Depends(get
         (imported if created else existing).append(name)
     await db.commit()
 
+    # Report what we already hold locally so the user can see their past uploads
+    # survived reconnecting. Nothing here is deleted on connect — companies,
+    # uploads, transactions and vouchers are all preserved.
+    companies = (await db.execute(select(Company))).scalars().all()
+    data_summary = []
+    for c in companies:
+        file_count = (
+            await db.execute(select(func.count(UploadedFile.id)).where(UploadedFile.company_id == c.id))
+        ).scalar() or 0
+        tx_count = (
+            await db.execute(
+                select(func.count(Transaction.id)).where(
+                    Transaction.file_id.in_(select(UploadedFile.id).where(UploadedFile.company_id == c.id))
+                )
+            )
+        ).scalar() or 0
+        voucher_count = (
+            await db.execute(select(func.count(Voucher.id)).where(Voucher.company_id == c.id))
+        ).scalar() or 0
+        data_summary.append({
+            "company_id": c.id,
+            "company_name": c.company_name,
+            "tally_version": c.tally_version or "PRIME",
+            "files": file_count,
+            "transactions": tx_count,
+            "vouchers": voucher_count,
+        })
+
     return _ok({
         "connected": True,
         "host": host,
@@ -116,6 +144,7 @@ async def connect_tally(body: dict | None = None, db: AsyncSession = Depends(get
         "companies": [c.get("name") for c in tally_companies if c.get("name")],
         "imported": imported,
         "existing": existing,
+        "data_summary": data_summary,
     })
 
 

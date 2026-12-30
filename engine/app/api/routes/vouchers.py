@@ -41,6 +41,7 @@ def _voucher_dict(v: Voucher) -> dict:
     return {
         "voucher_id":      v.id,
         "company_id":      v.company_id,
+        "file_id":         v.file_id,
         "voucher_type":    v.voucher_type,
         "voucher_date":    v.voucher_date,
         "narration":       v.narration,
@@ -145,6 +146,7 @@ async def bulk_approve_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
 @router.get("/vouchers")
 async def list_vouchers(
     company_id: str | None = None,
+    file_id: str | None = None,
     approval_status: str | None = None,
     import_status: str | None = None,
     db: AsyncSession = Depends(get_db),
@@ -152,6 +154,8 @@ async def list_vouchers(
     stmt = select(Voucher)
     if company_id:
         stmt = stmt.where(Voucher.company_id == company_id)
+    if file_id:
+        stmt = stmt.where(Voucher.file_id == file_id)
     if approval_status:
         stmt = stmt.where(Voucher.approval_status == approval_status)
     if import_status:

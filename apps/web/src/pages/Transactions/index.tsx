@@ -4,6 +4,7 @@ import { Check, X, Trash2, Search, FilePlus2, Sparkles, Download, Eye, EyeOff, L
 import toast from 'react-hot-toast'
 import { clsx } from 'clsx'
 import { transactionsService, Transaction, PartyGroup } from '../../services/transactions'
+import { filesService, UploadedFile } from '../../services/files'
 import { useAppStore } from '../../store/appStore'
 import { api } from '../../services/api'
 import { PageHeader, EmptyState } from '../../components/ui'
@@ -75,15 +76,23 @@ export default function Transactions() {
   const [newLedgerGroup, setNewLedgerGroup] = useState('Sundry Debtors')
   const [creating, setCreating] = useState(false)
   const [syncing, setSyncing] = useState(false)
+  const [fileFilter, setFileFilter] = useState<string>('ALL')
 
   const { data: transactions = [], isLoading } = useQuery({
     queryKey: ['transactions', activeCompany?.id],
     queryFn: () => transactionsService.list(activeCompany ? { company_id: activeCompany.id } : undefined),
   })
 
+  const { data: files = [] } = useQuery<UploadedFile[]>({
+    queryKey: ['files', activeCompany?.id],
+    queryFn: () => filesService.list(activeCompany?.id),
+    enabled: !!activeCompany,
+  })
+
   const { data: groups = [], isLoading: loadingGroups } = useQuery<PartyGroup[]>({
-    queryKey: ['party-summary', activeCompany?.id],
-    queryFn: () => transactionsService.partySummary(activeCompany?.id),
+    queryKey: ['party-summary', activeCompany?.id, fileFilter],
+    queryFn: () =>
+      transactionsService.partySummary(activeCompany?.id, fileFilter === 'ALL' ? undefined : fileFilter),
     enabled: viewMode === 'GROUPED',
   })
 
@@ -98,6 +107,7 @@ export default function Transactions() {
     const max = maxAmount.trim() ? Number(maxAmount) : null
 
     const rows = transactions.filter((t) => {
+      if (fileFilter !== 'ALL' && t.file_id !== fileFilter) return false
       if (statusFilter !== 'ALL' && t.approval_status !== statusFilter) return false
       if (voucherFilter !== 'ALL' && (t.voucher_type || 'Payment') !== voucherFilter) return false
       const amt = Math.max(Number(t.debit_amount) || 0, Number(t.credit_amount) || 0)
@@ -129,7 +139,7 @@ export default function Transactions() {
       }
       return b.transaction_date.localeCompare(a.transaction_date)
     })
-  }, [transactions, search, statusFilter, voucherFilter, minAmount, maxAmount, sortBy])
+  }, [transactions, search, statusFilter, voucherFilter, minAmount, maxAmount, sortBy, fileFilter])
 
   const counts = useMemo(() => {
     const c = { Payment: 0, Receipt: 0, Contra: 0 }
@@ -163,6 +173,7 @@ export default function Transactions() {
     queryClient.invalidateQueries({ queryKey: ['ledgers'] })
     queryClient.invalidateQueries({ queryKey: ['mappings'] })
     queryClient.invalidateQueries({ queryKey: ['vouchers'] })
+    queryClient.invalidateQueries({ queryKey: ['files'] })
     queryClient.invalidateQueries({ queryKey: ['engine-status'] })
   }
 
@@ -476,6 +487,37 @@ export default function Transactions() {
             </div>
           )}
         </div>
+
+        {/* Uploaded-file filter — view transactions from a single uploaded file */}
+        {files.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="file-filter" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+              <FileText className="h-3.5 w-3.5 text-slate-400" />
+              Uploaded file
+            </label>
+            <select
+              id="file-filter"
+              value={fileFilter}
+              onChange={(e) => setFileFilter(e.target.value)}
+              className="input max-w-md"
+            >
+              <option value="ALL">All uploaded files ({files.length})</option>
+              {files.map((f) => (
+                <option key={f.file_id} value={f.file_id}>
+                  {f.filename} — {f.transaction_count} transaction{f.transaction_count === 1 ? '' : 's'}
+                </option>
+              ))}
+            </select>
+            {fileFilter !== 'ALL' && (
+              <button
+                onClick={() => setFileFilter('ALL')}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 transition-colors hover:text-brand-600"
+              >
+                <X className="h-3.5 w-3.5" /> Clear
+              </button>
+            )}
+          </div>
+        )}
 
         {viewMode === 'LIST' && (
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2 lg:grid-cols-6">

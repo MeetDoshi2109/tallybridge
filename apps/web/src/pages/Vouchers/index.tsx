@@ -4,6 +4,7 @@ import { Check, X, Trash2, Download, Send, ChevronDown, ChevronRight, ShieldChec
 import toast from 'react-hot-toast'
 import { clsx } from 'clsx'
 import { vouchersService, Voucher } from '../../services/vouchers'
+import { filesService, UploadedFile } from '../../services/files'
 import { useAppStore } from '../../store/appStore'
 import { usePushStore } from '../../store/pushStore'
 import { PageHeader, EmptyState } from '../../components/ui'
@@ -16,6 +17,7 @@ export default function Vouchers() {
   const queryClient = useQueryClient()
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [statusFilter, setStatusFilter] = useState('ALL')
+  const [fileFilter, setFileFilter] = useState('ALL')
   const [busy, setBusy] = useState(false)
   const [revertBusy, setRevertBusy] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
@@ -40,9 +42,17 @@ export default function Vouchers() {
     queryFn: () => vouchersService.list(activeCompany ? { company_id: activeCompany.id } : undefined),
   })
 
-  const filtered = vouchers.filter((v) =>
-    statusFilter === 'ALL' ? true : v.approval_status === statusFilter
-  )
+  const { data: files = [] } = useQuery<UploadedFile[]>({
+    queryKey: ['files', activeCompany?.id],
+    queryFn: () => filesService.list(activeCompany?.id),
+    enabled: !!activeCompany,
+  })
+
+  const filtered = vouchers.filter((v) => {
+    if (statusFilter !== 'ALL' && v.approval_status !== statusFilter) return false
+    if (fileFilter !== 'ALL' && v.file_id !== fileFilter) return false
+    return true
+  })
 
   const approvedIds = vouchers.filter((v) => v.approval_status === 'APPROVED').map((v) => v.voucher_id)
   const pendingIds = vouchers.filter((v) => v.approval_status === 'PENDING').map((v) => v.voucher_id)
@@ -59,6 +69,7 @@ export default function Vouchers() {
 
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ['vouchers'] })
+    queryClient.invalidateQueries({ queryKey: ['files'] })
     queryClient.invalidateQueries({ queryKey: ['engine-status'] })
     queryClient.invalidateQueries({ queryKey: ['import-logs'] })
   }
@@ -391,20 +402,52 @@ export default function Vouchers() {
         )
       })()}
 
-      {/* Filter pills */}
-      <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
-        {['ALL', 'PENDING', 'APPROVED', 'REJECTED'].map((s) => (
-          <button
-            key={s}
-            onClick={() => setStatusFilter(s)}
-            className={clsx(
-              'rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
-              statusFilter === s ? 'bg-brand-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+      {/* Filter pills + uploaded-file dropdown */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-xs">
+          {['ALL', 'PENDING', 'APPROVED', 'REJECTED'].map((s) => (
+            <button
+              key={s}
+              onClick={() => setStatusFilter(s)}
+              className={clsx(
+                'rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors',
+                statusFilter === s ? 'bg-brand-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+              )}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+
+        {files.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2">
+            <label htmlFor="voucher-file-filter" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+              <FileText className="h-3.5 w-3.5 text-slate-400" />
+              Uploaded file
+            </label>
+            <select
+              id="voucher-file-filter"
+              value={fileFilter}
+              onChange={(e) => setFileFilter(e.target.value)}
+              className="input max-w-md"
+            >
+              <option value="ALL">All uploaded files ({files.length})</option>
+              {files.map((f) => (
+                <option key={f.file_id} value={f.file_id}>
+                  {f.filename} — {f.transaction_count} transaction{f.transaction_count === 1 ? '' : 's'}
+                </option>
+              ))}
+            </select>
+            {fileFilter !== 'ALL' && (
+              <button
+                onClick={() => setFileFilter('ALL')}
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 transition-colors hover:text-brand-600"
+              >
+                <X className="h-3.5 w-3.5" /> Clear
+              </button>
             )}
-          >
-            {s}
-          </button>
-        ))}
+          </div>
+        )}
       </div>
 
       {/* Table */}

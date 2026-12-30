@@ -9,6 +9,7 @@ class Voucher(Base):
 
     id                 = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     company_id         = Column(String, ForeignKey("companies.id"), nullable=False)
+    file_id            = Column(String, ForeignKey("uploaded_files.id"))  # source upload (for grouping)
     voucher_type       = Column(String, nullable=False)   # Payment | Receipt | Contra | Journal | ...
     voucher_date       = Column(String, nullable=False)
     voucher_number     = Column(String)

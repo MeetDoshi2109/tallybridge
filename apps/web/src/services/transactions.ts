@@ -79,10 +79,13 @@ export const transactionsService = {
       .then((r) => r.data.data)
   },
 
-  partySummary(companyId?: string) {
+  partySummary(companyId?: string, fileId?: string) {
+    const params: Record<string, string> = {}
+    if (companyId) params.company_id = companyId
+    if (fileId) params.file_id = fileId
     return api
       .get<ApiResponse<PartyGroup[]>>('/transactions/party-summary', {
-        params: companyId ? { company_id: companyId } : undefined,
+        params: Object.keys(params).length ? params : undefined,
       })
       .then((r) => r.data.data ?? [])
   },
