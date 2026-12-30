@@ -1,6 +1,7 @@
 import { Outlet } from 'react-router-dom'
 import Sidebar from '../components/Sidebar'
 import TopBar from '../components/TopBar'
+import PushStatusBar from '../components/PushStatusBar'
 
 export default function MainLayout() {
   return (
@@ -17,6 +18,7 @@ export default function MainLayout() {
         <TopBar />
         <main className="flex-1 px-4 pb-12 pt-6 sm:px-6 lg:px-8 print:p-0">
           <div className="mx-auto w-full max-w-[1440px] animate-fade-in">
+            <PushStatusBar />
             <Outlet />
           </div>
         </main>

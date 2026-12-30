@@ -48,7 +48,43 @@ if ($LASTEXITCODE -ne 0) {
     throw "Could not install PyInstaller. Check your internet connection and try again."
 }
 
-# 4. Build the installer (spec bundles engine + web dist + launcher)
+# 4. Build the web frontend
+# The built frontend is not stored in the repository, so it must be built here
+# and bundled into the installer. Otherwise an update would install the stale
+# UI that was baked into the installer at packaging time.
+Write-Step "Building the web frontend"
+$WebDir = Join-Path $Repo "apps\web"
+$Npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source
+if (-not $Npm) {
+    $Npm = (Get-Command npm -ErrorAction SilentlyContinue).Source
+}
+if (-not $Npm) {
+    throw "Node.js/npm is required to build the web frontend. Install it from https://nodejs.org/ and try again."
+}
+Push-Location $WebDir
+try {
+    if (Test-Path (Join-Path $WebDir "package-lock.json")) {
+        & $Npm ci
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "    npm ci failed; falling back to npm install" -ForegroundColor Yellow
+            & $Npm install
+        }
+    } else {
+        & $Npm install
+    }
+    if ($LASTEXITCODE -ne 0) { throw "Could not install the web frontend dependencies." }
+
+    & $Npm run build
+    if ($LASTEXITCODE -ne 0) { throw "The web frontend build failed." }
+} finally {
+    Pop-Location
+}
+if (-not (Test-Path (Join-Path $WebDir "dist\index.html"))) {
+    throw "Web build finished but apps\web\dist\index.html was not produced."
+}
+Write-Host "    Frontend built: apps\web\dist" -ForegroundColor Green
+
+# 5. Build the installer (spec bundles engine + web dist + launcher)
 Write-Step "Building TallyBridge-Setup.exe"
 Push-Location $InstallerDir
 try {
