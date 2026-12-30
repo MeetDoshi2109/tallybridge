@@ -65,6 +65,16 @@ class TallyAdapter(ABC):
         """
         return {}
 
+    async def export_vouchers(self, company_name: str | None, from_date: str, to_date: str) -> str:
+        """
+        Export the vouchers already in Tally for [from_date, to_date] (YYYYMMDD).
+
+        Used to warn about duplicates (same date / party / amount) before a push.
+        Default is a no-op returning an empty body; adapters that support the
+        export override this.
+        """
+        return ""
+
     @abstractmethod
     async def parse_response(self, response_text: str) -> dict:
         """Parse Tally's XML/JSON response into a normalised result dict."""

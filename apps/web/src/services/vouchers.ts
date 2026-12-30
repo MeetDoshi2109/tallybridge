@@ -98,6 +98,28 @@ export const vouchersService = {
   },
 
   /**
+   * Ask the backend whether any of these vouchers already exist in Tally
+   * (same date, same party, same amount) so the user can be warned before a
+   * push creates an obvious duplicate.
+   */
+  checkDuplicates(companyId: string, voucherIds: string[], tallyVersion: string) {
+    return api
+      .post<
+        ApiResponse<{
+          duplicate_ids: string[]
+          details: Record<string, string>
+          count: number
+          checked: boolean
+        }>
+      >(
+        '/tally/check-duplicates',
+        { company_id: companyId, voucher_ids: voucherIds, tally_version: tallyVersion },
+        { timeout: 10 * 60_000 }
+      )
+      .then((r) => r.data.data)
+  },
+
+  /**
    * Undo a push: ask Tally to remove the given vouchers and reset their local
    * status back to PENDING so they can be corrected and re-pushed.
    */

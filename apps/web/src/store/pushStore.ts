@@ -167,10 +167,11 @@ export const usePushStore = create<PushStore>((set, get) => ({
         (old ?? []).map((v) => (idSet.has(v.voucher_id) ? { ...v, import_status: 'PENDING' } : v))
       )
       if (res.failed_count > 0) {
+        const reason = res.errors && res.errors.length > 0 ? ` ${res.errors[0]}` : ''
         toast.error(
-          `Reverted ${res.reverted_count} of ${voucherIds.length}; some could not be removed from Tally. ` +
-            'Check Tally before re-pushing.',
-          { duration: 8000 }
+          `Reverted ${res.reverted_count} of ${voucherIds.length}; some could not be removed from Tally.${reason} ` +
+            'Check Tally before re-pushing. See the Error Logs page for details.',
+          { duration: 10000 }
         )
       } else {
         toast.success(`Reverted ${res.reverted_count} voucher(s) from Tally.`)

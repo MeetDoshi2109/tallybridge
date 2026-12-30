@@ -30,6 +30,46 @@ def ledger_export_xml(company_name: str) -> str:
 </ENVELOPE>"""
 
 
+def vouchers_export_xml(company_name: str | None, from_date: str, to_date: str) -> str:
+    """
+    Export the vouchers already present in Tally for a date range.
+
+    Used to warn the user before a push would create a duplicate entry. Only the
+    fields needed to fingerprint an entry (date, party ledger, amount) are asked
+    for, so the response stays small even for a busy company.
+    """
+    company_var = f"<SVCURRENTCOMPANY>{_esc(company_name)}</SVCURRENTCOMPANY>" if company_name else ""
+    return f"""<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>TBExistingVouchers</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        {company_var}
+        <SVFROMDATE>{from_date}</SVFROMDATE>
+        <SVTODATE>{to_date}</SVTODATE>
+      </STATICVARIABLES>
+      <TDL>
+        <TDLMESSAGE>
+          <COLLECTION NAME="TBExistingVouchers" ISMODIFY="No">
+            <TYPE>Voucher</TYPE>
+            <NATIVEMETHOD>Date</NATIVEMETHOD>
+            <NATIVEMETHOD>VoucherTypeName</NATIVEMETHOD>
+            <NATIVEMETHOD>Amount</NATIVEMETHOD>
+            <NATIVEMETHOD>PartyLedgerName</NATIVEMETHOD>
+          </COLLECTION>
+        </TDLMESSAGE>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>"""
+
+
 def voucher_import_xml(vouchers: list, company_name: str | None = None) -> str:
     entries_xml = "\n".join(_voucher_xml(v) for v in vouchers)
     static_vars = (
@@ -86,10 +126,13 @@ def voucher_delete_xml(vouchers: list, company_name: str | None = None) -> str:
 
 
 def _voucher_delete_item(v: Any) -> str:
+    number = getattr(v, "voucher_number", None)
+    number_xml = f"<VOUCHERNUMBER>{_esc(number)}</VOUCHERNUMBER>" if number else ""
     return f"""<VOUCHER VCHTYPE="{_esc(v.voucher_type)}" ACTION="Delete" OBJVIEW="Accounting Voucher View">
       <DATE>{_tally_date(v.voucher_date)}</DATE>
       <VOUCHERTYPENAME>{_esc(v.voucher_type)}</VOUCHERTYPENAME>
       <REMOTEID>{_esc(v.id)}</REMOTEID>
+      {number_xml}
     </VOUCHER>"""
 
 

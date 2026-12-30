@@ -20,6 +20,7 @@ from app.config import settings
 from app.database.models import Voucher, ImportLog, Ledger, Company, UploadedFile, Transaction
 from app.integrations.tally.detector import TallyDetector
 from app.integrations.tally.connection import TallyConnection
+from app.integrations.tally import duplicates
 from app.core.exceptions import TallyConnectionError, NotFoundError
 from app.core.error_log import record_error
 
@@ -357,6 +358,72 @@ async def import_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
     })
 
 
+@router.post("/tally/check-duplicates")
+async def check_duplicates(body: dict, db: AsyncSession = Depends(get_db)):
+    """Check whether any voucher about to be pushed already exists in Tally.
+
+    An entry counts as a duplicate when Tally already holds a voucher with the
+    same date, the same party ledger and the exact same amount. The check is
+    best-effort: if Tally is unreachable or the export fails, `checked` is False
+    and the push proceeds unchanged.
+    """
+    tally_version = body.get("tally_version", "PRIME")
+    voucher_ids   = body.get("voucher_ids", [])
+    company_id    = body.get("company_id")
+    host          = body.get("host") or settings.tally_host
+    port          = int(body.get("port") or settings.tally_port)
+
+    if tally_version == "PRIME":
+        from app.integrations.tally.prime.xml_adapter import TallyPrimeXMLAdapter
+        adapter = TallyPrimeXMLAdapter(host, port)
+    else:
+        from app.integrations.tally.erp9.xml_adapter import TallyERP9XMLAdapter
+        adapter = TallyERP9XMLAdapter(host, port)
+
+    stmt = select(Voucher).where(Voucher.approval_status == "APPROVED")
+    if voucher_ids:
+        stmt = stmt.where(Voucher.id.in_(voucher_ids))
+    elif company_id:
+        stmt = stmt.where(Voucher.company_id == company_id)
+    vouchers = [
+        v for v in (await db.execute(stmt)).unique().scalars().all()
+        if v.import_status != "IMPORTED"
+    ]
+
+    if not vouchers:
+        return _ok({"duplicate_ids": [], "details": {}, "count": 0, "checked": False})
+
+    company_name = None
+    target_company_id = company_id or vouchers[0].company_id
+    if target_company_id:
+        company = (await db.execute(select(Company).where(Company.id == target_company_id))).scalar_one_or_none()
+        company_name = company.company_name if company else None
+
+    dates = sorted(d for d in (duplicates.normalise_date(v.voucher_date) for v in vouchers) if len(d) == 8)
+    if not dates:
+        return _ok({"duplicate_ids": [], "details": {}, "count": 0, "checked": False})
+
+    try:
+        raw = await adapter.export_vouchers(company_name, dates[0], dates[-1])
+        existing = duplicates.parse_existing_vouchers(raw)
+    except Exception as exc:
+        await record_error(
+            source="tally.duplicates",
+            message="Duplicate check skipped: could not read existing vouchers from Tally",
+            detail=f"{type(exc).__name__}: {exc}",
+            level="WARNING",
+        )
+        return _ok({"duplicate_ids": [], "details": {}, "count": 0, "checked": False})
+
+    duplicate_ids, details = duplicates.find_duplicates(vouchers, existing)
+    return _ok({
+        "duplicate_ids": duplicate_ids,
+        "details":       details,
+        "count":         len(duplicate_ids),
+        "checked":       True,
+    })
+
+
 @router.post("/tally/revert")
 async def revert_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
     """Undo a push: ask Tally to remove the given vouchers and reset their local
@@ -406,11 +473,25 @@ async def revert_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
             try:
                 response = await adapter.delete_vouchers([v], company_name=company_name)
                 ok = bool(response.get("success"))
-            except Exception:
+                if not ok:
+                    voucher_errors = response.get("errors") or []
+                    hint = _tally_error_hint(voucher_errors)
+                    detail = "; ".join(voucher_errors) or "Tally did not confirm the deletion."
+                    if hint:
+                        detail = f"{hint} {detail}"
+                    label = v.voucher_number or v.narration or v.id
+                    errors.append(f"{label}: {detail}")
+            except Exception as exc:
                 tally_down = True
                 errors.append(
                     "Could not reach Tally to remove the entries. Make sure Tally is running with "
                     "the company open and the XML/HTTP port enabled, then try again."
+                )
+                await record_error(
+                    source="tally.revert",
+                    message="Revert failed: Tally did not respond",
+                    detail=f"Technical detail: {type(exc).__name__}: {exc}\nVoucher {v.id}",
+                    level="ERROR",
                 )
 
         # Release the local "imported" marker so the voucher can be corrected
@@ -424,6 +505,16 @@ async def revert_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
             failed += 1
 
     await db.commit()
+
+    # Revert failures are a normal 200 response, so they are not caught by the
+    # global handler — record them explicitly so they show on the Logs page.
+    if failed > 0:
+        await record_error(
+            source="tally.revert",
+            message=f"Revert: {failed} of {len(vouchers)} voucher(s) could not be removed from Tally",
+            detail="\n".join(errors) or "Tally rejected the delete request.",
+            level="ERROR",
+        )
 
     return _ok({
         "reverted_count":  reverted,

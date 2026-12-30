@@ -55,6 +55,10 @@ class TallyPrimeXMLAdapter(TallyAdapter):
         resp = await self._conn.post_xml(xml)
         return self._handler.parse_import_response(resp)
 
+    async def export_vouchers(self, company_name: str | None, from_date: str, to_date: str) -> str:
+        xml = templates.vouchers_export_xml(company_name, from_date, to_date)
+        return await self._conn.post_xml(xml)
+
     async def parse_response(self, response_text: str) -> dict:
         return self._handler.parse_import_response(response_text)
 
