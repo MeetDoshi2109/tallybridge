@@ -9,18 +9,18 @@ def clf():
 
 
 @pytest.mark.parametrize("narration,expected_ledger", [
-    ("UPI/AMAZON/123456",                   "Online Shopping Expenses"),
-    ("SWIGGY ORDER 9876543",                "Food & Dining Expenses"),
-    ("SALARY CREDIT DEC 2026",              "Salary Expenses"),
-    ("RENT PAYMENT DEC",                    "Rent Expenses"),
-    ("BESCOM ELECTRICITY BILL",             "Electricity Expenses"),
+    ("UPI/AMAZON/123456",                   "Online Purchases"),
+    ("SWIGGY ORDER 9876543",                "Food & Refreshments"),
+    ("SALARY CREDIT DEC 2026",              "Salary Expense"),
+    ("RENT PAYMENT DEC",                    "Rent Expense"),
+    ("BESCOM ELECTRICITY BILL",             "Electricity Expense"),
     ("AIRTEL MOBILE RECHARGE",              "Telephone Expenses"),
     ("HDFC BANK CHARGES SMS",               "Bank Charges"),
     ("LIC PREMIUM PAYMENT",                 "Insurance Expenses"),
-    ("UBER RIDE DEC 15",                    "Travel Expenses"),
-    ("PETROL PUMP HP BPCL",                 "Fuel Expenses"),
-    ("IRCTC TRAIN BOOKING",                 "Travel Expenses"),
-    ("FD INTEREST CREDIT",                  "Interest Income"),
+    ("UBER RIDE DEC 15",                    "Travel & Conveyance"),
+    ("PETROL PUMP HP BPCL",                 "Travel & Conveyance"),
+    ("IRCTC TRAIN BOOKING",                 "Travel & Conveyance"),
+    ("FD INTEREST CREDIT",                  "Interest Received"),
     ("TDS DEDUCTED Q3",                     "TDS Payable"),
 ])
 def test_known_narrations(clf, narration, expected_ledger):

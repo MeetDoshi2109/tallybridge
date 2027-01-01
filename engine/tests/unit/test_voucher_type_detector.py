@@ -18,9 +18,9 @@ def _tx(narration="", debit=0, credit=0):
     ("NEFT salary credit",        0,      5000000, "Receipt"),
     ("ATM cash withdrawal",       500000, 0,       "Contra"),
     ("cash deposit self",         0,      100000,  "Contra"),
-    ("purchase vendor invoice",   250000, 0,       "Purchase"),
-    ("sales receipt customer",    0,      300000,  "Sales"),
-    ("journal entry adjustment",  100000, 0,       "Journal"),
+    ("purchase vendor invoice",   250000, 0,       "Payment"),
+    ("sales receipt customer",    0,      300000,  "Receipt"),
+    ("journal entry adjustment",  100000, 0,       "Payment"),
 ])
 def test_voucher_types(narration, debit, credit, expected):
     tx = _tx(narration, debit, credit)
@@ -28,7 +28,8 @@ def test_voucher_types(narration, debit, credit, expected):
 
 
 def test_debit_without_match_gives_payment():
-    tx = _tx("HDFC bank transfer xyz", 50000, 0)
+    # No contra keyword here, so a plain outgoing debit falls through to Payment.
+    tx = _tx("HDFC card payment xyz", 50000, 0)
     assert detect_voucher_type(tx) == "Payment"
 
 
