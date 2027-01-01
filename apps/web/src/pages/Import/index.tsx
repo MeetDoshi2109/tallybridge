@@ -35,12 +35,46 @@ export default function Import() {
   const [passwordQueue, setPasswordQueue] = useState<PasswordRequest[]>([])
   const [passwordError, setPasswordError] = useState<string | null>(null)
   const [submittingPassword, setSubmittingPassword] = useState(false)
+  const [bankLedger, setBankLedger] = useState('')
+  const [bankAccount, setBankAccount] = useState('')
+  const autoSyncedRef = useRef<Set<string>>(new Set())
 
   const { data: uploadedFiles = [], isLoading } = useQuery({
     queryKey: ['files', activeCompany?.id],
     queryFn: () => filesService.list(activeCompany?.id),
     refetchInterval: 4000,
   })
+
+  // Bank ledgers pulled from the open Tally company (group "Bank Accounts").
+  const { data: ledgers = [] } = useQuery<{ id: string; ledger_name: string; parent_group?: string | null }[]>({
+    queryKey: ['ledgers', activeCompany?.id],
+    queryFn: () =>
+      api.get('/ledgers', { params: activeCompany ? { company_id: activeCompany.id } : undefined }).then((r) => r.data.data ?? []),
+    enabled: !!activeCompany,
+  })
+
+  const bankLedgerOptions = useMemo(
+    () =>
+      ledgers
+        .filter((l) => (l.parent_group ?? '').toLowerCase().includes('bank'))
+        .map((l) => ({ name: l.ledger_name, group: l.parent_group ?? undefined })),
+    [ledgers]
+  )
+
+  // Pull the latest ledgers from Tally once per company so newly created bank
+  // ledgers show up in the selector without a manual sync.
+  useEffect(() => {
+    if (!activeCompany || autoSyncedRef.current.has(activeCompany.id)) return
+    autoSyncedRef.current.add(activeCompany.id)
+    api
+      .post('/ledgers/sync', { company_id: activeCompany.id, tally_version: activeCompany.tally_version })
+      .then((res) => {
+        if (res.data.success !== false) queryClient.invalidateQueries({ queryKey: ['ledgers'] })
+      })
+      .catch(() => {
+        // Tally may not be running — syncing is retried from the Transactions view.
+      })
+  }, [activeCompany, queryClient])
 
   const onDrop = useCallback((accepted: File[]) => {
     setFiles((prev) => [...prev, ...accepted])
@@ -66,7 +100,11 @@ export default function Import() {
       const pendingPasswords: PasswordRequest[] = []
       let queued = 0
       for (const file of toUpload) {
-        const res = await filesService.upload(activeCompany.id, file, sourceType)
+        const bank =
+          sourceType === 'BANK_STATEMENT' && (bankLedger.trim() || bankAccount.trim())
+            ? { bankLedger: bankLedger.trim(), accountNumber: bankAccount.trim() }
+            : undefined
+        const res = await filesService.upload(activeCompany.id, file, sourceType, bank)
         const ocrEnabled = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
         if (res.password_required) {
           // Detected as encrypted during upload — ask for the password instead of
@@ -232,6 +270,63 @@ export default function Import() {
             </div>
           </div>
 
+          {/* Bank selection — the statement's bank, chosen from Tally's ledgers. */}
+          {sourceType === 'BANK_STATEMENT' && (
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4">
+              <div className="mb-3 flex items-center gap-2">
+                <Landmark className="h-4 w-4 text-brand-500" />
+                <div>
+                  <p className="text-sm font-semibold text-slate-800">Which bank is this statement from?</p>
+                  <p className="text-xs text-slate-500">
+                    Pick the bank ledger from Tally. Leave blank to let it be detected automatically.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="min-w-[16rem] flex-1">
+                  <label className="label mb-1 block">Bank (from Tally)</label>
+                  <LedgerPicker
+                    value={bankLedger}
+                    options={bankLedgerOptions}
+                    onChange={setBankLedger}
+                    ariaLabel="Bank ledger"
+                    emptyLabel="Search bank ledger…"
+                    placeholder="Search bank ledger…"
+                    allowCustom
+                  />
+                  {bankLedgerOptions.length === 0 && (
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      No bank ledgers found yet — they load automatically from Tally, or you can type one.
+                    </p>
+                  )}
+                </div>
+                <div className="w-48">
+                  <label className="label mb-1 block">Account number</label>
+                  <input
+                    type="text"
+                    value={bankAccount}
+                    onChange={(e) => setBankAccount(e.target.value)}
+                    placeholder="e.g. 1234567890"
+                    className="input"
+                    aria-label="Account number"
+                  />
+                </div>
+                {(bankLedger || bankAccount) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBankLedger('')
+                      setBankAccount('')
+                    }}
+                    className="text-xs font-semibold text-slate-500 transition-colors hover:text-brand-600"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           <div
             {...getRootProps()}
             className={clsx(
@@ -341,10 +436,12 @@ export default function Import() {
                     {f.source_type === 'BANK_STATEMENT' ? 'Bank Statement' : 'Excel Accounting'}
                   </td>
                   <td className="text-slate-600">
-                    {f.bank_name || f.account_number ? (
+                    {f.bank_ledger || f.bank_name || f.account_number ? (
                       <div>
-                        <div className="font-medium text-slate-800">{f.bank_name || '—'}</div>
-                        {f.account_number && <div className="text-xs text-slate-400">A/c {f.account_number}</div>}
+                        <div className="font-medium text-slate-800">{f.bank_ledger || f.bank_name || '—'}</div>
+                        {f.account_number && !(f.bank_ledger || '').includes(f.account_number) && (
+                          <div className="text-xs text-slate-400">A/c {f.account_number}</div>
+                        )}
                       </div>
                     ) : (
                       <span className="text-slate-300">—</span>

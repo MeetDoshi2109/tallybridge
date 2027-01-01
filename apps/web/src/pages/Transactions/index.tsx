@@ -146,7 +146,7 @@ export default function Transactions() {
     setBankLedgerValue(f?.bank_ledger ?? '')
     setBankAccountValue(f?.account_number ?? '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bankFileId, files])
+  }, [bankFileId])
 
   // Auto-sync ledgers from Tally once per company when the grouped view opens,
   // so newly created Tally ledgers appear in the assign list without a manual click.
