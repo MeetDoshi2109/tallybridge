@@ -204,8 +204,14 @@ export default function Import() {
       </SectionCard>
 
       {/* Uploaded files table */}
-      <SectionCard title="Uploaded Files" description={`${uploadedFiles.length} file(s)`} className="p-0">
-        <div className="-mx-6 -mb-6 overflow-x-auto">
+      <div className="card-flush">
+        <div className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="section-title">Uploaded Files</h2>
+            <p className="section-subtitle mt-0.5">{uploadedFiles.length} file(s)</p>
+          </div>
+        </div>
+        <div className="overflow-x-auto">
           <table className="data-table">
             <thead>
               <tr>
@@ -295,7 +301,7 @@ export default function Import() {
             </tbody>
           </table>
         </div>
-      </SectionCard>
+      </div>
     </div>
   )
 }
