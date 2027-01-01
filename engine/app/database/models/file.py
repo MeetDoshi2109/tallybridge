@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, DateTime, ForeignKey, func
+from sqlalchemy import Column, String, DateTime, ForeignKey, Integer, func
 from sqlalchemy.orm import relationship
 from app.database.connection import Base
 import uuid
@@ -32,6 +32,9 @@ class ProcessingJob(Base):
     job_type      = Column(String, default="EXTRACT")
     status        = Column(String, default="QUEUED")  # QUEUED | RUNNING | DONE | FAILED
     error_message = Column(String)
+    # Granular progress so the UI never appears stuck: 0-100 plus a human label.
+    progress      = Column(Integer, default=0)
+    current_stage = Column(String)
     created_at    = Column(DateTime, server_default=func.now())
     updated_at    = Column(DateTime, server_default=func.now(), onupdate=func.now())
 

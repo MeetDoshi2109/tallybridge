@@ -57,6 +57,57 @@ class ValidationError(TallyBridgeError):
         super().__init__("VALIDATION_ERROR", message, 422)
 
 
+class PasswordRequiredError(TallyBridgeError):
+    """Raised when an encrypted file is processed without a password."""
+
+    def __init__(self, message: str | None = None):
+        super().__init__(
+            "PASSWORD_REQUIRED",
+            message
+            or "This file is password-protected. Enter its password to continue.",
+            401,
+        )
+
+
+class InvalidPasswordError(TallyBridgeError):
+    """Raised when the supplied password does not decrypt the file."""
+
+    def __init__(self, message: str | None = None):
+        super().__init__(
+            "INVALID_PASSWORD",
+            message
+            or "That password didn't work. Please check the password and try again — "
+               "the file is still loaded, so you can retry without re-uploading it.",
+            400,
+        )
+
+
+class CorruptedFileError(TallyBridgeError):
+    """Raised when a file is damaged, truncated or otherwise unreadable."""
+
+    def __init__(self, message: str | None = None):
+        super().__init__(
+            "CORRUPTED_FILE",
+            message
+            or "This file appears to be damaged or incomplete, so it couldn't be opened. "
+               "Please re-export it from your bank and upload it again.",
+            422,
+        )
+
+
+class FileAccessError(TallyBridgeError):
+    """Raised when the stored file can no longer be read from disk."""
+
+    def __init__(self, message: str | None = None):
+        super().__init__(
+            "FILE_ACCESS_ERROR",
+            message
+            or "The uploaded file could not be read from the server. It may have been "
+               "moved or deleted — please upload it again.",
+            403,
+        )
+
+
 async def tallybridge_exception_handler(request: Request, exc: TallyBridgeError):
     import uuid
     return JSONResponse(

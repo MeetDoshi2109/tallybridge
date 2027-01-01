@@ -1,13 +1,14 @@
 import { useState, useCallback } from 'react'
 import { useDropzone } from 'react-dropzone'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Upload, FileText, X, Trash2, Sparkles, CheckCircle2, AlertCircle, Loader2, RefreshCw } from 'lucide-react'
+import { Upload, FileText, X, Trash2, Sparkles, CheckCircle2, AlertCircle, Loader2, RefreshCw, Lock, KeyRound } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { clsx } from 'clsx'
-import { filesService } from '../../services/files'
+import { filesService, type UploadedFile } from '../../services/files'
 import { useAppStore } from '../../store/appStore'
 import { PageHeader, SectionCard, EmptyState } from '../../components/ui'
+import PasswordPrompt from '../../components/PasswordPrompt'
 
 const ACCEPTED = {
   'application/pdf': ['.pdf'],
@@ -16,12 +17,22 @@ const ACCEPTED = {
   'text/csv': ['.csv'],
 }
 
+/** A password-protected file awaiting its password before it can be processed. */
+interface PasswordRequest {
+  fileId: string
+  filename: string
+  ocrEnabled: boolean
+}
+
 export default function Import() {
   const { activeCompany } = useAppStore()
   const queryClient = useQueryClient()
   const [sourceType, setSourceType] = useState<'BANK_STATEMENT' | 'EXCEL_ACCOUNTING'>('BANK_STATEMENT')
   const [files, setFiles] = useState<File[]>([])
   const [uploading, setUploading] = useState(false)
+  const [passwordQueue, setPasswordQueue] = useState<PasswordRequest[]>([])
+  const [passwordError, setPasswordError] = useState<string | null>(null)
+  const [submittingPassword, setSubmittingPassword] = useState(false)
 
   const { data: uploadedFiles = [], isLoading } = useQuery({
     queryKey: ['files', activeCompany?.id],
@@ -50,11 +61,27 @@ export default function Import() {
     }
     setUploading(true)
     try {
+      const pendingPasswords: PasswordRequest[] = []
+      let queued = 0
       for (const file of toUpload) {
         const res = await filesService.upload(activeCompany.id, file, sourceType)
-        await filesService.process(res.file_id, { ocr_enabled: file.type === 'application/pdf' })
+        const ocrEnabled = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+        if (res.password_required) {
+          // Detected as encrypted during upload — ask for the password instead of
+          // starting a job that would immediately stall on the lock.
+          pendingPasswords.push({ fileId: res.file_id, filename: file.name, ocrEnabled })
+        } else {
+          await filesService.process(res.file_id, { ocr_enabled: ocrEnabled })
+          queued += 1
+        }
       }
-      toast.success(`${toUpload.length} file(s) uploaded and queued for extraction.`)
+      if (queued > 0) {
+        toast.success(`${queued} file(s) uploaded and queued for extraction.`)
+      }
+      if (pendingPasswords.length > 0) {
+        setPasswordError(null)
+        setPasswordQueue(pendingPasswords)
+      }
       setFiles([])
       queryClient.invalidateQueries({ queryKey: ['files'] })
       queryClient.invalidateQueries({ queryKey: ['transactions'] })
@@ -88,14 +115,56 @@ export default function Import() {
     }
   }
 
-  const handleReprocess = async (fileId: string, fileType: string) => {
+  const handleReprocess = async (file: UploadedFile) => {
+    if (file.status === 'PASSWORD_REQUIRED') {
+      openPasswordPrompt(file)
+      return
+    }
     try {
-      await filesService.process(fileId, { ocr_enabled: fileType === 'PDF' })
+      await filesService.process(file.file_id, { ocr_enabled: file.file_type === 'PDF' })
       toast.success('Re-extraction started')
       queryClient.invalidateQueries({ queryKey: ['files'] })
       queryClient.invalidateQueries({ queryKey: ['transactions'] })
+      queryClient.invalidateQueries({ queryKey: ['engine-status'] })
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Reprocess failed')
+    }
+  }
+
+  const openPasswordPrompt = (file: UploadedFile) => {
+    setPasswordError(null)
+    setPasswordQueue([{ fileId: file.file_id, filename: file.filename, ocrEnabled: file.file_type === 'PDF' }])
+  }
+
+  const submitPassword = async (password: string) => {
+    const current = passwordQueue[0]
+    if (!current) return
+    setSubmittingPassword(true)
+    setPasswordError(null)
+    try {
+      // The password is passed straight through to the unlock request and is not
+      // retained anywhere in this component.
+      await filesService.process(current.fileId, { ocr_enabled: current.ocrEnabled, password })
+      toast.success(`${current.filename} unlocked and queued for extraction.`)
+      setPasswordQueue((q) => q.slice(1))
+      queryClient.invalidateQueries({ queryKey: ['files'] })
+      queryClient.invalidateQueries({ queryKey: ['transactions'] })
+      queryClient.invalidateQueries({ queryKey: ['engine-status'] })
+    } catch (err) {
+      // Wrong password (or any decrypt failure) keeps the dialog open so the user
+      // can retry immediately, without re-uploading the file.
+      setPasswordError(err instanceof Error ? err.message : 'That password did not work. Please try again.')
+    } finally {
+      setSubmittingPassword(false)
+    }
+  }
+
+  const cancelPassword = () => {
+    const current = passwordQueue[0]
+    setPasswordError(null)
+    setPasswordQueue([])
+    if (current) {
+      toast('Password entry cancelled — the file is still loaded. Use Unlock to try again.', { icon: '🔒' })
     }
   }
 
@@ -266,20 +335,46 @@ export default function Import() {
                     <span
                       className={clsx('badge', {
                         'badge-green': f.status === 'PROCESSED',
-                        'badge-yellow': f.status === 'UPLOADED' || f.status === 'PROCESSING',
+                        'badge-yellow': f.status === 'UPLOADED' || f.status === 'PROCESSING' || f.status === 'PASSWORD_REQUIRED',
                         'badge-red': f.status === 'FAILED',
                       })}
                     >
                       {f.status === 'PROCESSED' && <CheckCircle2 className="h-3 w-3" />}
                       {f.status === 'FAILED' && <AlertCircle className="h-3 w-3" />}
                       {f.status === 'PROCESSING' && <Loader2 className="h-3 w-3 animate-spin" />}
-                      {f.status}
+                      {f.status === 'PASSWORD_REQUIRED' && <Lock className="h-3 w-3" />}
+                      {f.status === 'PASSWORD_REQUIRED' ? 'Password required' : f.status}
                     </span>
+                    {f.status === 'PROCESSING' && (
+                      <div className="mt-1.5 w-32">
+                        <div className="h-1 w-full overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className="h-full rounded-full bg-brand-500 transition-all"
+                            style={{ width: `${Math.min(Math.max(f.progress ?? 0, 0), 100)}%` }}
+                          />
+                        </div>
+                        {f.stage && <p className="mt-1 text-xs text-slate-400">{f.stage}</p>}
+                      </div>
+                    )}
+                    {f.status === 'FAILED' && f.error_message && (
+                      <p className="mt-1 max-w-[220px] text-xs text-rose-600">{f.error_message}</p>
+                    )}
                   </td>
                   <td>
                     <div className="flex items-center gap-1">
+                      {f.status === 'PASSWORD_REQUIRED' && (
+                        <button
+                          onClick={() => openPasswordPrompt(f)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-brand-50 px-2.5 py-1.5 text-xs font-semibold text-brand-700 transition-colors hover:bg-brand-100"
+                          title="Enter password to unlock"
+                          aria-label={`Enter password for ${f.filename}`}
+                        >
+                          <KeyRound className="h-4 w-4" />
+                          Unlock
+                        </button>
+                      )}
                       <button
-                        onClick={() => handleReprocess(f.file_id, f.file_type)}
+                        onClick={() => handleReprocess(f)}
                         className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 transition-colors hover:bg-brand-50 hover:text-brand-600"
                         title="Reprocess file"
                         aria-label={`Reprocess ${f.filename}`}
@@ -302,6 +397,15 @@ export default function Import() {
           </table>
         </div>
       </div>
+
+      <PasswordPrompt
+        open={passwordQueue.length > 0}
+        filename={passwordQueue[0]?.filename ?? ''}
+        submitting={submittingPassword}
+        error={passwordError}
+        onSubmit={submitPassword}
+        onCancel={cancelPassword}
+      />
     </div>
   )
 }

@@ -11,31 +11,53 @@ from pathlib import Path
 
 import pandas as pd
 
+from app.modules.bank_detection.parsers import (
+    KNOWN_COLUMN_LABELS_NORM,
+    normalise_label,
+)
+
 logger = logging.getLogger(__name__)
 
-# Canonical column keyword sets (lowercase, stripped)
-DATE_COLUMNS = {
-    "date", "txn date", "tran. date", "tran date", "transaction date",
-    "value date", "value dt", "posting date",
-}
-NARRATION_COLUMNS = {
-    "narration", "description", "particulars", "transaction remarks",
+# Canonical column keyword sets — stored in punctuation-insensitive form so a
+# header cell is matched via normalise_label() regardless of how the bank
+# punctuated it ("Txn. Date", "Withdrawal Amt", "Deposit Amount (INR)" ...).
+def _canon(variants) -> set[str]:
+    return {normalise_label(v) for v in variants if normalise_label(v)}
+
+
+DATE_COLUMNS = _canon({
+    "date", "txn date", "tran. date", "tran date", "trn date", "txn. date",
+    "transaction date", "value date", "value dt", "value dt.", "posting date",
+    "post date", "booking date", "date of transaction", "date of txn",
+})
+NARRATION_COLUMNS = _canon({
+    "narration", "narrative", "description", "particulars",
+    "transaction remarks", "transaction details", "transaction description",
     "remarks", "details", "party name",
-}
-AMOUNT_COLUMNS = {
-    "debit", "credit", "debit amount", "credit amount",
+})
+AMOUNT_COLUMNS = _canon({
+    "debit", "credit", "debit amount", "credit amount", "debit amt", "credit amt",
     "withdrawal", "deposit", "withdrawal amt.", "deposit amt.",
+    "withdrawal amount", "deposit amount",
     "withdrawal amount (inr )", "deposit amount (inr )",
-    "amount", "dr", "cr", "balance", "closing balance", "balance (inr )",
-}
-VOUCHER_COLUMNS = {"voucher type", "vouchertype", "ledger"}
+    "withdrawal amt", "deposit amt", "amount", "dr", "cr",
+    "balance", "closing balance", "closing bal", "running balance",
+    "available balance", "balance (inr )", "balance amount",
+})
+VOUCHER_COLUMNS = _canon({"voucher type", "vouchertype", "ledger"})
+
+
+def _source_name(source) -> str:
+    """Display name for logging — works for both Path and in-memory buffers."""
+    return getattr(source, "name", None) or "statement"
 
 
 class ExcelParser:
 
-    def parse(self, path: Path) -> list[dict]:
+    def parse(self, source) -> list[dict]:
+        # `source` is either a pathlib.Path or an io.BytesIO (decrypted buffer).
         try:
-            all_sheets = pd.read_excel(str(path), sheet_name=None, header=None)
+            all_sheets = pd.read_excel(source, sheet_name=None, header=None)
         except Exception as exc:
             logger.error("Excel read failed: %s", exc)
             return []
@@ -52,7 +74,7 @@ class ExcelParser:
             if header_row is None:
                 continue
 
-            col_set = set(cols)
+            col_set = {normalise_label(c) for c in cols}
             layout = self._detect_layout(col_set)
             if not layout:
                 continue
@@ -67,7 +89,7 @@ class ExcelParser:
                 score += 500
             if col_set & NARRATION_COLUMNS:
                 score += 300
-            if {"debit", "credit"} <= col_set or {"withdrawal amt.", "deposit amt."} <= col_set:
+            if {"debit", "credit"} <= col_set or {"withdrawal amt", "deposit amt"} <= col_set:
                 score += 200
             lower_name = str(sheet_name).strip().lower()
             if lower_name in {"data", "transactions", "statement", "bank statement"}:
@@ -88,26 +110,32 @@ class ExcelParser:
                 best_sheet = str(sheet_name)
 
         if best_df is None or best_df.empty:
-            logger.warning("Could not detect transaction sheet in %s", path.name)
+            logger.warning("Could not detect transaction sheet in %s", _source_name(source))
             return []
 
-        logger.info("Selected Excel sheet '%s' (%d rows) from %s", best_sheet, len(best_df), path.name)
+        logger.info("Selected Excel sheet '%s' (%d rows) from %s", best_sheet, len(best_df), _source_name(source))
         return best_df.to_dict(orient="records")
 
     def _find_header_row(self, df: pd.DataFrame) -> tuple[int | None, list[str]]:
         best_idx: int | None = None
         best_cols: list[str] = []
         best_matches = 0
+        # Secondary signal: a row that mentions several known statement labels
+        # even if it doesn't satisfy the strict date+amount rule (e.g. an
+        # "Amount" column that our canonical sets treat as ambiguous).
+        fb_idx: int | None = None
+        fb_cols: list[str] = []
+        fb_hits = 0
 
         # Scan up to first 60 rows for the richest header row
         for idx, (_, row) in enumerate(df.head(60).iterrows()):
             cols = [str(v).strip().lower() if pd.notna(v) else f"col_{i}" for i, v in enumerate(row)]
-            col_set = set(cols)
+            norm = {normalise_label(c) for c in cols}
 
-            has_date = bool(col_set & DATE_COLUMNS)
-            has_amount = bool(col_set & AMOUNT_COLUMNS)
-            has_narration = bool(col_set & NARRATION_COLUMNS)
-            has_voucher = bool(col_set & VOUCHER_COLUMNS)
+            has_date = bool(norm & DATE_COLUMNS)
+            has_amount = bool(norm & AMOUNT_COLUMNS)
+            has_narration = bool(norm & NARRATION_COLUMNS)
+            has_voucher = bool(norm & VOUCHER_COLUMNS)
 
             matches = (
                 (2 if has_date else 0)
@@ -120,10 +148,19 @@ class ExcelParser:
                     best_matches = matches
                     best_idx = idx
                     best_cols = cols
+            else:
+                hits = len(norm & KNOWN_COLUMN_LABELS_NORM)
+                if hits > fb_hits:
+                    fb_hits, fb_idx, fb_cols = hits, idx, cols
 
-        return best_idx, best_cols
+        if best_idx is not None:
+            return best_idx, best_cols
+        if fb_hits >= 2:
+            return fb_idx, fb_cols
+        return None, []
 
     def _detect_layout(self, columns: set) -> str | None:
+        """`columns` is a set of normalise_label()-ed header keys."""
         if (columns & DATE_COLUMNS) and (columns & AMOUNT_COLUMNS):
             if columns & VOUCHER_COLUMNS:
                 return "VOUCHER"

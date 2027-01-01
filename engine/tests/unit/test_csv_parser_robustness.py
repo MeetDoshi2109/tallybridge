@@ -51,13 +51,28 @@ def test_semicolon_statement_with_thousands_separators(tmp_path):
 
 def test_unknown_bank_falls_back_to_generic_map(tmp_path):
     content = (
+        "Northwind Cooperative Bank - Account Statement\n"
+        "Customer: John Doe\n"
+        "Date of Transaction,Particulars,Instrument No,Debit Amount,Credit Amount,Available Balance\n"
+        "15/12/2026,UPI-AMAZON,UTR555,1200.00,,45000.00\n"
+    )
+    bank, txs = _scan(tmp_path, "unknown.csv", content)
+    assert bank == "GENERIC"
+    assert len(txs) == 1
+    assert txs[0]["debit_paise"] == 120000
+
+
+def test_additional_bank_is_detected(tmp_path):
+    """A bank that the old first-match detector missed is now recognised, and
+    the universal column map still extracts every row."""
+    content = (
         "Yes Bank Ltd - Account Statement\n"
         "Customer: John Doe\n"
         "Date of Transaction,Particulars,Instrument No,Debit Amount,Credit Amount,Available Balance\n"
         "15/12/2026,UPI-AMAZON,UTR555,1200.00,,45000.00\n"
     )
     bank, txs = _scan(tmp_path, "yes.csv", content)
-    assert bank == "GENERIC"
+    assert bank == "YES"
     assert len(txs) == 1
     assert txs[0]["debit_paise"] == 120000
 

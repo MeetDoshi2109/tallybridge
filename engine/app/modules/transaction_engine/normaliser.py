@@ -13,7 +13,11 @@ logger = logging.getLogger(__name__)
 
 DATE_FORMATS = [
     "%d/%m/%Y", "%d-%m-%Y", "%d/%m/%y", "%d-%m-%y",
-    "%Y-%m-%d", "%m/%d/%Y", "%d %b %Y", "%d %B %Y",
+    "%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y",
+    "%d %b %Y", "%d %B %Y", "%d %b %y", "%d %B %y",
+    "%d-%b-%Y", "%d-%B-%Y", "%d-%b-%y", "%d-%B-%y",
+    "%d.%m.%Y", "%d.%m.%y", "%b %d, %Y", "%d %b, %Y",
+    "%Y%m%d", "%d-%m-%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S",
 ]
 
 

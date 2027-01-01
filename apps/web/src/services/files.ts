@@ -11,6 +11,9 @@ export interface UploadedFile {
   bank_name: string | null
   account_number: string | null
   transaction_count: number
+  progress?: number
+  stage?: string | null
+  error_message?: string | null
   created_at: string
 }
 
@@ -21,7 +24,7 @@ export const filesService = {
     form.append('company_id', companyId)
     form.append('source_type', sourceType)
     return api
-      .post<ApiResponse<{ file_id: string; status: string; message: string }>>('/files/upload', form, {
+      .post<ApiResponse<{ file_id: string; status: string; password_required: boolean; message: string }>>('/files/upload', form, {
         headers: { 'Content-Type': 'multipart/form-data' },
       })
       .then((r) => r.data.data)
@@ -37,7 +40,7 @@ export const filesService = {
     return api.delete<ApiResponse<{ deleted: string }>>(`/files/${fileId}`).then((r) => r.data.data)
   },
 
-  process(fileId: string, options?: { ocr_enabled?: boolean; parser_mode?: string }) {
+  process(fileId: string, options?: { ocr_enabled?: boolean; parser_mode?: string; duplicate_check?: boolean; password?: string }) {
     return api
       .post<ApiResponse<{ job_id: string; status: string }>>(`/files/${fileId}/process`, {
         parser_mode: 'AUTO',

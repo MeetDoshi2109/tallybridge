@@ -108,21 +108,23 @@ class PDFParser:
         self.ocr_enabled = ocr_enabled
         self._last_colmap: dict[int, str] | None = None
 
-    def parse(self, path: Path) -> list[dict]:
+    def parse(self, source) -> list[dict]:
+        # `source` is either a pathlib.Path (on-disk file) or an io.BytesIO
+        # holding decrypted, in-memory content for a password-protected file.
         # 1. Best effort: real table extraction.
-        rows = self._parse_tables(path)
+        rows = self._parse_tables(source)
         if rows:
             return rows
 
         # 2. Fall back to text heuristics.
-        text = self._extract_text(path)
-        if not text.strip() and self.ocr_enabled:
-            text = self._ocr_extract(path)
+        text = self._extract_text(source)
+        if not text.strip() and self.ocr_enabled and isinstance(source, Path):
+            text = self._ocr_extract(source)
         return self._parse_text_to_rows(text)
 
     # ------------------------------------------------------------------ tables
 
-    def _parse_tables(self, path: Path) -> list[dict]:
+    def _parse_tables(self, source) -> list[dict]:
         try:
             import pdfplumber
         except ImportError:
@@ -131,7 +133,7 @@ class PDFParser:
         rows: list[dict] = []
         last_colmap: dict[int, str] | None = None
         try:
-            with pdfplumber.open(path) as pdf:
+            with pdfplumber.open(source) as pdf:
                 for page in pdf.pages:
                     page_rows: list[dict] = []
                     # Try the default (ruled) strategy first, then the text-based
@@ -225,23 +227,23 @@ class PDFParser:
 
     # ------------------------------------------------------------------ text
 
-    def _extract_text(self, path: Path) -> str:
+    def _extract_text(self, source) -> str:
         try:
             import pdfplumber
-            with pdfplumber.open(path) as pdf:
+            with pdfplumber.open(source) as pdf:
                 pages = [page.extract_text() or "" for page in pdf.pages]
             return "\n".join(pages)
         except ImportError:
             logger.warning("pdfplumber not installed — falling back to pypdf2")
-            return self._pypdf2_extract(path)
+            return self._pypdf2_extract(source)
         except Exception as exc:
             logger.warning("PDF text extraction failed: %s", exc)
-            return self._pypdf2_extract(path)
+            return self._pypdf2_extract(source)
 
-    def _pypdf2_extract(self, path: Path) -> str:
+    def _pypdf2_extract(self, source) -> str:
         try:
             from PyPDF2 import PdfReader
-            reader = PdfReader(str(path))
+            reader = PdfReader(source)
             return "\n".join(page.extract_text() or "" for page in reader.pages)
         except Exception as exc:
             logger.error("PDF text extraction failed: %s", exc)

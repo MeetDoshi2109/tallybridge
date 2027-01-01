@@ -12,7 +12,11 @@ import logging
 from io import StringIO
 from pathlib import Path
 
-from app.modules.bank_detection.parsers import KNOWN_COLUMN_LABELS
+from app.modules.bank_detection.parsers import (
+    KNOWN_COLUMN_LABELS,
+    KNOWN_COLUMN_LABELS_NORM,
+    normalise_label,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -25,10 +29,12 @@ csv.field_size_limit(10 * 1024 * 1024)
 
 class CSVParser:
 
-    def parse(self, path: Path) -> list[dict]:
-        text = self._read_text(path)
+    def parse(self, source) -> list[dict]:
+        # `source` is either a pathlib.Path or an io.BytesIO (decrypted buffer).
+        name = getattr(source, "name", None) or "statement"
+        text = self.read_text(source)
         if not text.strip():
-            logger.error("CSV file empty or unreadable: %s", path.name)
+            logger.error("CSV file empty or unreadable: %s", name)
             return []
 
         sep = self._guess_delimiter(text)
@@ -38,11 +44,11 @@ class CSVParser:
                 if any(cell.strip() for cell in row)
             ]
         except Exception as exc:
-            logger.error("CSV parse failed for %s (sep=%r): %s", path.name, sep, exc)
+            logger.error("CSV parse failed for %s (sep=%r): %s", name, sep, exc)
             return []
 
         if not grid or max(len(r) for r in grid) < 2:
-            logger.error("CSV %s has a single column — not a statement table", path.name)
+            logger.error("CSV %s has a single column — not a statement table", name)
             return []
 
         header_idx, columns = self._find_header_row(grid)
@@ -54,24 +60,36 @@ class CSVParser:
         records: list[dict] = []
         for row in grid[header_idx + 1:]:
             record = {}
-            for i, name in enumerate(columns):
+            for i, name_ in enumerate(columns):
                 value = row[i].strip() if i < len(row) else ""
                 if value:
-                    record[name] = value
+                    record[name_] = value
             if record:
                 records.append(record)
 
-        logger.info("CSV %s: header at row %d, %d data rows", path.name, header_idx, len(records))
+        logger.info("CSV %s: header at row %d, %d data rows", name, header_idx, len(records))
         return records
 
     @staticmethod
-    def _read_text(path: Path) -> str:
+    def read_text(source) -> str:
+        """Decode a CSV from a Path or an in-memory buffer, trying several
+        encodings before falling back to latin-1."""
+        if isinstance(source, Path):
+            raw = source.read_bytes()
+        else:
+            try:
+                source.seek(0)
+            except Exception:
+                pass
+            raw = source.read()
+        if isinstance(raw, str):
+            return raw
         for encoding in _ENCODINGS:
             try:
-                return path.read_text(encoding=encoding)
+                return raw.decode(encoding)
             except UnicodeDecodeError:
                 continue
-        return path.read_bytes().decode("latin-1", errors="ignore")
+        return raw.decode("latin-1", errors="ignore")
 
     @staticmethod
     def _guess_delimiter(text: str) -> str:
@@ -82,13 +100,22 @@ class CSVParser:
 
     def _find_header_row(self, grid: list[list[str]]) -> tuple[int | None, list[str]]:
         """Locate the real header row by looking for the row that mentions the
-        most known statement column labels, skipping account metadata above it."""
+        most known statement column labels, skipping account metadata above it.
+
+        Matching is punctuation-insensitive so "Txn. Date" and "Txn Date" both
+        count; the stored column names keep their original punctuation so the
+        bank column maps still resolve them."""
         best_idx: int | None = None
         best_cols: list[str] = []
         best_hits = 0
         for idx, row in enumerate(grid[:_HEADER_SCAN_ROWS]):
             cols = [self._norm(c) or f"col_{i}" for i, c in enumerate(row)]
-            hits = sum(1 for c in cols if c in KNOWN_COLUMN_LABELS)
+            hits = sum(
+                1
+                for c in row
+                if normalise_label(c) in KNOWN_COLUMN_LABELS_NORM
+                or self._norm(c) in KNOWN_COLUMN_LABELS
+            )
             if hits > best_hits:
                 best_hits, best_idx, best_cols = hits, idx, cols
         if best_hits >= 2:

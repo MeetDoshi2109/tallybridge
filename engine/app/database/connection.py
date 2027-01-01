@@ -41,6 +41,17 @@ async def init_db() -> None:
         if "account_number" not in cols:
             await conn.execute(text("ALTER TABLE uploaded_files ADD COLUMN account_number VARCHAR"))
 
+        # processing_jobs gains granular progress columns so the UI can show a
+        # real progress indicator instead of an indefinite spinner.
+        jcols = {
+            row[1]
+            for row in (await conn.execute(text("PRAGMA table_info(processing_jobs)"))).fetchall()
+        }
+        if "progress" not in jcols:
+            await conn.execute(text("ALTER TABLE processing_jobs ADD COLUMN progress INTEGER DEFAULT 0"))
+        if "current_stage" not in jcols:
+            await conn.execute(text("ALTER TABLE processing_jobs ADD COLUMN current_stage VARCHAR"))
+
         # vouchers.file_id lets vouchers be grouped by the upload they came from.
         vcols = {
             row[1]

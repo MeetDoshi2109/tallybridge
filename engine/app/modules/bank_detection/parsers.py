@@ -2,6 +2,23 @@
 Bank-specific column-mapping templates.
 Each entry maps the bank's raw column names to the canonical internal names.
 """
+import re
+
+
+def normalise_label(value) -> str:
+    """Reduce a header cell to a punctuation-insensitive key for *detection*.
+
+    "Txn. Date", "TXN DATE" and "txn date" all collapse to "txn date", so a
+    statement is recognised regardless of how the bank punctuated its headers.
+    The original label is still stored on the row for the column map lookup.
+    """
+    if value is None:
+        return ""
+    text = str(value).strip().lower().replace("\n", " ")
+    text = re.sub(r"[.\-_/()]+", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
 
 COLUMN_MAPS: dict[str, dict[str, str]] = {
     "HDFC": {
@@ -79,6 +96,10 @@ COLUMN_MAPS: dict[str, dict[str, str]] = {
         "transaction date":           "transaction_date",
         "date of transaction":        "transaction_date",
         "date of txn":                "transaction_date",
+        "entry date":                 "transaction_date",
+        "entry dt":                   "transaction_date",
+        "entry dt.":                  "transaction_date",
+        "date of entry":              "transaction_date",
         "post date":                  "transaction_date",
         "posting date":               "transaction_date",
         "booking date":               "transaction_date",
@@ -109,6 +130,7 @@ COLUMN_MAPS: dict[str, dict[str, str]] = {
         "chq no":                     "reference_number",
         "chq no.":                    "reference_number",
         "chq./ref.no.":               "reference_number",
+        "chq no/ref no":              "reference_number",
         "chq / ref number":           "reference_number",
         "chq/ref no":                 "reference_number",
         "chq / ref no":               "reference_number",
@@ -166,6 +188,29 @@ KNOWN_COLUMN_LABELS = frozenset(
     label for column_map in COLUMN_MAPS.values() for label in column_map
 )
 
+# Punctuation-insensitive view of the same labels, for tolerant header matching.
+KNOWN_COLUMN_LABELS_NORM = frozenset(
+    label for label in (normalise_label(l) for l in KNOWN_COLUMN_LABELS) if label
+)
+
+
+def _build_lookup(bank_code: str) -> dict[str, str]:
+    """Merge the generic map with a bank's overrides and index every entry both
+    by its raw label and by its punctuation-insensitive form, so a header cell
+    matches no matter how the bank punctuated it ("Chq. No.", "CHQ NO")."""
+    col_map = dict(COLUMN_MAPS["GENERIC"])
+    if bank_code != "GENERIC":
+        col_map.update(COLUMN_MAPS.get(bank_code, {}))
+    lookup: dict[str, str] = {}
+    for raw, canonical in col_map.items():
+        lookup[raw.strip().lower()] = canonical
+    for raw, canonical in col_map.items():
+        lookup.setdefault(normalise_label(raw), canonical)
+    return lookup
+
+
+_LOOKUPS: dict[str, dict[str, str]] = {code: _build_lookup(code) for code in COLUMN_MAPS}
+
 
 def normalise_row(row: dict, bank_code: str) -> dict:
     """Apply the bank's column map to produce a canonically named dict.
@@ -173,12 +218,16 @@ def normalise_row(row: dict, bank_code: str) -> dict:
     The generic map is always the base so a detected bank whose map misses a
     particular header synonym still resolves every other column; the
     bank-specific entries take precedence where both define the same label.
+    Matching is punctuation-insensitive so "Entry Date" and "entry date" both
+    resolve to ``transaction_date``.
     """
-    col_map = dict(COLUMN_MAPS["GENERIC"])
-    if bank_code != "GENERIC":
-        col_map.update(COLUMN_MAPS.get(bank_code, {}))
+    lookup = _LOOKUPS.get(bank_code) or _LOOKUPS["GENERIC"]
     normalised: dict = {}
     for raw_col, value in row.items():
-        canonical = col_map.get(str(raw_col).strip().lower(), raw_col)
+        canonical = (
+            lookup.get(str(raw_col).strip().lower())
+            or lookup.get(normalise_label(raw_col))
+            or raw_col
+        )
         normalised[canonical] = value
     return normalised

@@ -4,7 +4,7 @@ GET    /api/v1/files                 – list uploaded files
 GET    /api/v1/files/sample/{bank}   – load a sample bank statement CSV (hdfc | sbi)
 GET    /api/v1/files/{id}            – file details
 DELETE /api/v1/files/{id}            – delete file and its transactions
-POST   /api/v1/files/{id}/process    – start extraction job
+POST   /api/v1/files/{id}/process    – start extraction job (optionally with a password)
 GET    /api/v1/jobs/{id}             – job status
 """
 import hashlib
@@ -19,16 +19,41 @@ from sqlalchemy import select, func, delete
 from app.api.dependencies import get_db, require_auth
 from app.config import settings
 from app.database.models import UploadedFile, ProcessingJob, Transaction, Reconciliation
-from app.core.exceptions import NotFoundError, DuplicateError
+from app.core.exceptions import (
+    NotFoundError,
+    DuplicateError,
+    InvalidPasswordError,
+    PasswordRequiredError,
+    TallyBridgeError,
+)
+from app.modules.document_parser.encryption import (
+    PROTECTABLE_TYPES,
+    decrypt_to_bytes,
+    is_encrypted,
+)
+from app.modules.document_parser.parser import validate_source
 from app.workers.document_worker import process_document_job
 
 router = APIRouter(tags=["files"], dependencies=[Depends(require_auth)])
 
 SAMPLES_DIR = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "sample_bank_statements"
 
+# File status used while a password-protected file is waiting to be unlocked.
+PASSWORD_REQUIRED = "PASSWORD_REQUIRED"
+
 
 def _ok(data, request_id: str = None):
     return {"success": True, "data": data, "error": None, "request_id": request_id or str(uuid.uuid4())}
+
+
+def _latest_job(db: AsyncSession, file_id: str):
+    """Most recent processing job for a file (used for progress reporting)."""
+    return (
+        select(ProcessingJob)
+        .where(ProcessingJob.file_id == file_id)
+        .order_by(ProcessingJob.created_at.desc())
+        .limit(1)
+    )
 
 
 @router.get("/files/sample/{bank}")
@@ -72,6 +97,17 @@ async def upload_file(
     dest = settings.upload_dir / f"{uuid.uuid4()}{ext}"
     dest.write_bytes(content)
 
+    # Automatic password-protected-file detection, run as part of loading so the
+    # UI knows to prompt before any processing is attempted. A damaged file is
+    # rejected here too, with a clear message, instead of failing later.
+    password_required = False
+    if file_type in PROTECTABLE_TYPES:
+        try:
+            password_required = is_encrypted(dest, file_type)
+        except TallyBridgeError:
+            dest.unlink(missing_ok=True)
+            raise
+
     record = UploadedFile(
         company_id=company_id,
         filename=file.filename,
@@ -79,13 +115,22 @@ async def upload_file(
         source_type=source_type,
         file_hash=file_hash,
         file_path=str(dest),
-        status="UPLOADED",
+        status=PASSWORD_REQUIRED if password_required else "UPLOADED",
     )
     db.add(record)
     await db.commit()
     await db.refresh(record)
 
-    return _ok({"file_id": record.id, "status": record.status, "message": "File uploaded successfully."})
+    return _ok({
+        "file_id": record.id,
+        "status": record.status,
+        "password_required": password_required,
+        "message": (
+            "This file is password-protected — enter its password to continue."
+            if password_required
+            else "File uploaded successfully."
+        ),
+    })
 
 
 @router.get("/files")
@@ -100,6 +145,7 @@ async def list_files(company_id: str | None = None, db: AsyncSession = Depends(g
         tx_count = (
             await db.execute(select(func.count(Transaction.id)).where(Transaction.file_id == f.id))
         ).scalar() or 0
+        job = (await db.execute(_latest_job(db, f.id))).scalar_one_or_none()
         out.append({
             "file_id": f.id,
             "company_id": f.company_id,
@@ -110,6 +156,9 @@ async def list_files(company_id: str | None = None, db: AsyncSession = Depends(g
             "bank_name": f.bank_name,
             "account_number": f.account_number,
             "transaction_count": tx_count,
+            "progress": job.progress if job else 0,
+            "stage": job.current_stage if job else None,
+            "error_message": job.error_message if job else None,
             "created_at": str(f.created_at),
         })
     return _ok(out)
@@ -124,6 +173,7 @@ async def get_file(file_id: str, db: AsyncSession = Depends(get_db)):
     tx_count = (
         await db.execute(select(func.count(Transaction.id)).where(Transaction.file_id == record.id))
     ).scalar() or 0
+    job = (await db.execute(_latest_job(db, record.id))).scalar_one_or_none()
     return _ok({
         "file_id": record.id,
         "filename": record.filename,
@@ -133,6 +183,9 @@ async def get_file(file_id: str, db: AsyncSession = Depends(get_db)):
         "bank_name": record.bank_name,
         "account_number": record.account_number,
         "transaction_count": tx_count,
+        "progress": job.progress if job else 0,
+        "stage": job.current_stage if job else None,
+        "error_message": job.error_message if job else None,
         "created_at": str(record.created_at),
     })
 
@@ -175,13 +228,41 @@ async def process_file(
     if not record:
         raise NotFoundError("File", file_id)
 
+    opts = dict(body or {})
+    # Never persist or log the password — it is used in-memory below only.
+    password = opts.pop("password", None)
+
+    # Pre-import format validation — gives the user immediate, actionable feedback
+    # instead of a background job that silently finishes with zero rows.
+    validate_source(record.file_path, record.file_type)
+
+    # Password-protected files: verify the password synchronously so the modal can
+    # show success/failure right away. On success we keep only the decrypted
+    # in-memory buffer and discard the password itself.
+    decrypted: bytes | None = None
+    if record.file_type.upper() in PROTECTABLE_TYPES and is_encrypted(record.file_path, record.file_type):
+        if not password:
+            record.status = PASSWORD_REQUIRED
+            await db.commit()
+            raise PasswordRequiredError()
+        try:
+            decrypted = decrypt_to_bytes(record.file_path, record.file_type, password)
+        except InvalidPasswordError:
+            # Roll the file back to "awaiting password" so the user can retry
+            # without re-uploading the statement.
+            record.status = PASSWORD_REQUIRED
+            await db.commit()
+            raise
+    password = None  # noqa: F841 — drop the reference
+    if decrypted is not None:
+        opts["decrypted_bytes"] = decrypted
+
     record.status = "PROCESSING"
-    job = ProcessingJob(file_id=file_id, job_type="EXTRACT", status="QUEUED")
+    job = ProcessingJob(file_id=file_id, job_type="EXTRACT", status="QUEUED", progress=0, current_stage="Queued")
     db.add(job)
     await db.commit()
     await db.refresh(job)
 
-    opts = body or {}
     background_tasks.add_task(process_document_job, job.id, opts)
 
     return _ok({"job_id": job.id, "status": job.status})
@@ -193,4 +274,10 @@ async def get_job(job_id: str, db: AsyncSession = Depends(get_db)):
     job = result.scalar_one_or_none()
     if not job:
         raise NotFoundError("Job", job_id)
-    return _ok({"job_id": job.id, "status": job.status, "error_message": job.error_message})
+    return _ok({
+        "job_id": job.id,
+        "status": job.status,
+        "progress": job.progress,
+        "stage": job.current_stage,
+        "error_message": job.error_message,
+    })
