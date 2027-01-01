@@ -78,6 +78,7 @@ export default function Transactions() {
   const [creating, setCreating] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [fileFilter, setFileFilter] = useState<string>('ALL')
+  const [showBankNarration, setShowBankNarration] = useState(false)
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
   // Only this many rows are mounted at once. Rendering every row of a large
   // company (thousands of transactions) is what made the page lag; more rows
@@ -625,6 +626,15 @@ export default function Transactions() {
                 />
                 Remember assignment as permanent rule
               </label>
+              <button
+                onClick={() => setShowBankNarration((v) => !v)}
+                className="btn-secondary btn-sm"
+                aria-pressed={showBankNarration}
+                title="Show the raw bank narration for each party group"
+              >
+                {showBankNarration ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                {showBankNarration ? 'Hide bank narration' : 'Show bank narration'}
+              </button>
             </div>
           )}
         </div>
@@ -868,6 +878,15 @@ export default function Transactions() {
                             />
                             {g.group_name}
                           </button>
+                          {showBankNarration && groupTxns[0] && (
+                            <p
+                              className="mt-0.5 pl-6 font-mono text-[11px] text-slate-400"
+                              title={groupTxns.map((t) => t.narration).join('\n')}
+                            >
+                              {groupTxns[0].narration}
+                              {groupTxns.length > 1 && `  +${groupTxns.length - 1} more`}
+                            </p>
+                          )}
                         </td>
                         <td>
                           <span className="badge badge-blue">{g.count} txns</span>
@@ -907,6 +926,7 @@ export default function Transactions() {
                                   <tr className="text-left text-slate-400">
                                     <th className="py-1 pr-4 font-medium">Date</th>
                                     <th className="py-1 pr-4 font-medium">Narration</th>
+                                    {showBankNarration && <th className="py-1 pr-4 font-medium">Bank narration</th>}
                                     <th className="py-1 pr-4 text-right font-medium">Debit</th>
                                     <th className="py-1 pr-4 text-right font-medium">Credit</th>
                                     <th className="py-1 font-medium">Current ledger</th>
@@ -917,6 +937,9 @@ export default function Transactions() {
                                     <tr key={t.transaction_id} className="border-t border-slate-200/70">
                                       <td className="whitespace-nowrap py-1.5 pr-4 text-slate-600">{t.transaction_date}</td>
                                       <td className="py-1.5 pr-4 text-slate-700">{t.narration_cleaned || t.narration}</td>
+                                      {showBankNarration && (
+                                        <td className="py-1.5 pr-4 font-mono text-[11px] text-slate-500">{t.narration}</td>
+                                      )}
                                       <td className="whitespace-nowrap py-1.5 pr-4 text-right tabular-nums text-rose-600">
                                         {Number(t.debit_amount) ? `₹${Number(t.debit_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
                                       </td>
