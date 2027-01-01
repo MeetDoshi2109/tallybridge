@@ -131,7 +131,7 @@ export default function PasswordPrompt({
               className="input"
               placeholder="Enter the file's password"
               aria-invalid={error ? true : undefined}
-              aria-describedby={error ? 'password-prompt-error' : undefined}
+              aria-describedby={error ? 'password-prompt-desc password-prompt-error' : 'password-prompt-desc'}
             />
           </div>
 
