@@ -17,6 +17,7 @@ from app.database.models import (
     Voucher, VoucherEntry, ImportLog, Reconciliation,
 )
 from app.core.exceptions import NotFoundError, ValidationError
+from app.database.ledger_utils import get_or_create_ledger
 
 router = APIRouter(tags=["companies"], dependencies=[Depends(require_auth)])
 
@@ -70,7 +71,7 @@ async def ensure_company(db: AsyncSession, name: str, tally_version: str = "PRIM
     db.add(company)
     await db.flush()
     for ledger_name, parent_group in DEFAULT_LEDGERS:
-        db.add(Ledger(company_id=company.id, ledger_name=ledger_name, parent_group=parent_group))
+        await get_or_create_ledger(db, company.id, ledger_name, parent_group)
     return company, True
 
 
@@ -114,7 +115,7 @@ async def create_company(body: dict, db: AsyncSession = Depends(get_db)):
 
     # Seed essential default ledgers for the new company
     for ledger_name, parent_group in DEFAULT_LEDGERS:
-        db.add(Ledger(company_id=company.id, ledger_name=ledger_name, parent_group=parent_group))
+        await get_or_create_ledger(db, company.id, ledger_name, parent_group)
 
     await db.commit()
     await db.refresh(company)

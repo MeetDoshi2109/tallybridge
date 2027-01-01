@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, X, Trash2, Download, Send, ChevronDown, ChevronRight, ShieldCheck, FileText, FileSpreadsheet, FileJson, FileCheck, RotateCcw } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -18,6 +18,9 @@ export default function Vouchers() {
   const [busy, setBusy] = useState(false)
   const [revertBusy, setRevertBusy] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
+  // Mount only this many rows at a time so a large voucher list doesn't build
+  // thousands of DOM nodes up front; the rest load on scroll.
+  const [listRenderCap, setListRenderCap] = useState(200)
 
   // The push run is driven by this global store (rendered by the layout-level
   // <PushStatusBar />), so it keeps going while the user switches tabs.
@@ -39,6 +42,31 @@ export default function Vouchers() {
     if (fileFilter !== 'ALL' && v.file_id !== fileFilter) return false
     return true
   })
+
+  // Windowed rendering — same idea as the Transactions list.
+  const visibleVouchers = listRenderCap >= filtered.length ? filtered : filtered.slice(0, listRenderCap)
+  const hasMoreVouchers = listRenderCap < filtered.length
+
+  useEffect(() => {
+    setListRenderCap(200)
+  }, [statusFilter, fileFilter, activeCompany?.id])
+
+  const loadMoreRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!hasMoreVouchers) return
+    const el = loadMoreRef.current
+    if (!el) return
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setListRenderCap((c) => (c >= filtered.length ? c : c + 200))
+        }
+      },
+      { rootMargin: '400px' }
+    )
+    io.observe(el)
+    return () => io.disconnect()
+  }, [hasMoreVouchers, filtered.length])
 
   const approvedIds = vouchers.filter((v) => v.approval_status === 'APPROVED').map((v) => v.voucher_id)
   const pendingIds = vouchers.filter((v) => v.approval_status === 'PENDING').map((v) => v.voucher_id)
@@ -308,7 +336,7 @@ export default function Vouchers() {
                   </td>
                 </tr>
               )}
-              {filtered.map((v: Voucher) => {
+              {visibleVouchers.map((v: Voucher) => {
                 const isOpen = expanded.has(v.voucher_id)
                 return (
                   <Fragment key={v.voucher_id}>
@@ -437,6 +465,19 @@ export default function Vouchers() {
                   </Fragment>
                 )
               })}
+              {hasMoreVouchers && (
+                <tr>
+                  <td colSpan={9} className="px-4 py-4 text-center">
+                    <div ref={loadMoreRef} />
+                    <button
+                      onClick={() => setListRenderCap((c) => c + 200)}
+                      className="btn-secondary btn-sm"
+                    >
+                      Show more ({filtered.length - listRenderCap} remaining)
+                    </button>
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>

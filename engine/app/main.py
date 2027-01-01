@@ -8,6 +8,7 @@ import uuid
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -38,6 +39,10 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Compress large JSON responses (transaction/voucher/ledger lists) — cuts their
+# size by roughly 80% on the wire, which is a meaningful win on slower machines.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 # Record unhandled errors (with reason) so they surface on the Logs page
 app.add_exception_handler(TallyBridgeError, tallybridge_exception_handler)

@@ -8,7 +8,7 @@ class UploadedFile(Base):
     __tablename__ = "uploaded_files"
 
     id          = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    company_id  = Column(String, ForeignKey("companies.id"), nullable=False)
+    company_id  = Column(String, ForeignKey("companies.id"), nullable=False, index=True)
     filename    = Column(String, nullable=False)
     file_type   = Column(String, nullable=False)   # PDF | XLSX | XLS | CSV
     source_type = Column(String, nullable=False)   # BANK_STATEMENT | EXCEL_ACCOUNTING

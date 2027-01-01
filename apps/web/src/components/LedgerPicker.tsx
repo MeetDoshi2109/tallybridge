@@ -67,42 +67,57 @@ export default function LedgerPicker({
   return (
     <div ref={wrapRef} className={clsx('relative', className)}>
       <div className="relative">
-        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-        <input
-          type="text"
-          value={open ? query : value}
-          onChange={(e) => {
-            setOpen(true)
-            setQuery(e.target.value)
-            setHighlight(0)
-          }}
-          onFocus={() => {
-            if (disabled) return
-            setQuery('')
-            setHighlight(0)
-            setOpen(true)
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowDown') {
-              e.preventDefault()
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 z-10 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+        {open ? (
+          <input
+            type="text"
+            autoFocus
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setHighlight(0)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                setHighlight((h) => Math.min(h + 1, Math.max(filtered.length - 1, 0)))
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault()
+                setHighlight((h) => Math.max(h - 1, 0))
+              } else if (e.key === 'Enter') {
+                e.preventDefault()
+                if (filtered[highlight]) commit(filtered[highlight].name)
+                else if (allowCustom && query.trim()) commit(query.trim())
+              } else if (e.key === 'Escape') {
+                setOpen(false)
+              }
+            }}
+            placeholder={placeholder}
+            disabled={disabled}
+            aria-label={ariaLabel}
+            className="input w-full pl-8 pr-7"
+          />
+        ) : (
+          // Closed state is a button (not a single-line input) so the full ledger
+          // name wraps and stays readable instead of being clipped to the width.
+          <button
+            type="button"
+            onClick={() => {
+              if (disabled) return
+              setQuery('')
+              setHighlight(0)
               setOpen(true)
-              setHighlight((h) => Math.min(h + 1, Math.max(filtered.length - 1, 0)))
-            } else if (e.key === 'ArrowUp') {
-              e.preventDefault()
-              setHighlight((h) => Math.max(h - 1, 0))
-            } else if (e.key === 'Enter') {
-              e.preventDefault()
-              if (open && filtered[highlight]) commit(filtered[highlight].name)
-              else if (allowCustom && query.trim()) commit(query.trim())
-            } else if (e.key === 'Escape') {
-              setOpen(false)
-            }
-          }}
-          placeholder={open ? placeholder : emptyLabel}
-          disabled={disabled}
-          aria-label={ariaLabel}
-          className="input w-full pl-8 pr-7"
-        />
+            }}
+            disabled={disabled}
+            aria-label={ariaLabel}
+            title={value || undefined}
+            className="input flex min-h-[2.5rem] w-full items-center pl-8 pr-7 text-left"
+          >
+            <span className={clsx('w-full whitespace-normal break-words leading-snug', !value && 'text-slate-400')}>
+              {value || emptyLabel}
+            </span>
+          </button>
+        )}
         <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
       </div>
       {open && (
@@ -126,7 +141,7 @@ export default function LedgerPicker({
                 i === highlight ? 'bg-brand-50 text-brand-700' : 'text-slate-700 hover:bg-slate-50'
               )}
             >
-              <span className="truncate font-medium">{o.name}</span>
+              <span className="truncate font-medium" title={o.name}>{o.name}</span>
               {o.group && <span className="shrink-0 text-[10px] text-slate-400">{o.group}</span>}
             </button>
           ))}

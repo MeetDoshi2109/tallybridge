@@ -8,6 +8,7 @@ POST   /api/v1/mappings         – create mapping rule
 PATCH  /api/v1/mappings/{id}    – update mapping rule
 DELETE /api/v1/mappings/{id}    – delete mapping rule
 """
+import asyncio
 import uuid
 
 from fastapi import APIRouter, Depends
@@ -15,10 +16,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
 
 from app.api.dependencies import get_db, require_auth
-from app.database.models import Ledger, LedgerMapping, VoucherEntry, Company
+from app.database.models import Ledger, LedgerMapping, Company
+from app.database.ledger_utils import dedupe_ledgers, find_ledger_by_name, get_or_create_ledger
 from app.core.exceptions import NotFoundError, ValidationError, TallyConnectionError
 
 router = APIRouter(tags=["ledgers"], dependencies=[Depends(require_auth)])
+
+# Serialises ledger syncs inside this process. Overlapping syncs used to snapshot
+# the same "existing" rows and each insert the missing ones, leaving every ledger
+# duplicated in the database.
+_sync_lock = asyncio.Lock()
 
 
 def _ok(data):
@@ -31,15 +38,22 @@ async def list_ledgers(company_id: str | None = None, db: AsyncSession = Depends
     if company_id:
         stmt = stmt.where(Ledger.company_id == company_id)
     rows = (await db.execute(stmt)).scalars().all()
-    return _ok([
-        {
+    # Never surface the same ledger twice, even if duplicate rows slipped into the
+    # database before syncs were made duplicate-safe.
+    seen: set[tuple[str, str]] = set()
+    result = []
+    for l in rows:
+        key = (l.company_id or "", (l.ledger_name or "").strip().lower())
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append({
             "id": l.id,
             "company_id": l.company_id,
             "ledger_name": l.ledger_name,
             "parent_group": l.parent_group or "",
-        }
-        for l in rows
-    ])
+        })
+    return _ok(result)
 
 
 @router.post("/ledgers")
@@ -49,12 +63,10 @@ async def create_ledger(body: dict, db: AsyncSession = Depends(get_db)):
     if not ledger_name or not company_id:
         return {"success": False, "data": None, "error": {"code": "INVALID_INPUT", "message": "company_id and ledger_name are required."}, "request_id": str(uuid.uuid4())}
 
-    ledger = Ledger(
-        company_id=company_id,
-        ledger_name=ledger_name,
-        parent_group=(body.get("parent_group") or "Indirect Expenses").strip(),
+    # Return the existing ledger instead of inserting a second row with the same name.
+    ledger = await get_or_create_ledger(
+        db, company_id, ledger_name, (body.get("parent_group") or "Indirect Expenses").strip()
     )
-    db.add(ledger)
     await db.commit()
     await db.refresh(ledger)
     return _ok({
@@ -148,29 +160,36 @@ async def sync_ledgers(body: dict, db: AsyncSession = Depends(get_db)):
         }
 
     # Case-insensitive name match so a re-sync updates existing ledgers instead of
-    # creating duplicates of ones TallyBridge already knows.
-    existing = {
-        (l.ledger_name or "").strip().lower(): l
-        for l in (await db.execute(select(Ledger).where(Ledger.company_id == company_id))).scalars().all()
-    }
+    # creating duplicates of ones TallyBridge already knows. The lock stops
+    # overlapping syncs (global auto-sync + manual button + Settings) from each
+    # snapshotting the same rows and double-inserting them. Every insert goes
+    # through get_or_create_ledger, so even a sync that races a concurrent import
+    # can never create a second row for a name that already exists.
+    removed = 0
     created = updated = 0
-    for item in tally_ledgers:
-        name = (item.get("ledger_name") or "").strip()
-        if not name:
-            continue
-        parent = (item.get("parent_group") or "").strip()
-        key = name.lower()
-        ledger = existing.get(key)
-        if ledger is None:
-            ledger = Ledger(company_id=company_id, ledger_name=name, parent_group=parent)
-            db.add(ledger)
-            existing[key] = ledger
-            created += 1
-        elif parent and ledger.parent_group != parent:
-            ledger.parent_group = parent
-            updated += 1
+    async with _sync_lock:
+        removed = await dedupe_ledgers(db, company_id)
+        existing = {
+            (l.ledger_name or "").strip().lower()
+            for l in (await db.execute(select(Ledger).where(Ledger.company_id == company_id))).scalars().all()
+        }
+        for item in tally_ledgers:
+            name = (item.get("ledger_name") or "").strip()
+            if not name:
+                continue
+            parent = (item.get("parent_group") or "").strip()
+            key = name.lower()
+            if key not in existing:
+                await get_or_create_ledger(db, company_id, name, parent or None)
+                existing.add(key)
+                created += 1
+            elif parent:
+                ledger = await find_ledger_by_name(db, company_id, name)
+                if ledger is not None and ledger.parent_group != parent:
+                    ledger.parent_group = parent
+                    updated += 1
 
-    await db.commit()
+        await db.commit()
 
     rows = (await db.execute(
         select(Ledger).where(Ledger.company_id == company_id).order_by(Ledger.ledger_name.asc())
@@ -188,6 +207,7 @@ async def sync_ledgers(body: dict, db: AsyncSession = Depends(get_db)):
         "total": len(rows),
         "created": created,
         "updated": updated,
+        "duplicates_removed": removed,
     })
 
 

@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, Fragment } from 'react'
+import { useState, useMemo, useEffect, useRef, Fragment } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, X, Trash2, Search, FilePlus2, Sparkles, Download, Eye, EyeOff, Layers, List, Zap, ChevronDown, FileText, FileSpreadsheet, FileJson, Loader2, Info, RefreshCw } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -79,6 +79,10 @@ export default function Transactions() {
   const [syncing, setSyncing] = useState(false)
   const [fileFilter, setFileFilter] = useState<string>('ALL')
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
+  // Only this many rows are mounted at once. Rendering every row of a large
+  // company (thousands of transactions) is what made the page lag; more rows
+  // load as the user scrolls and the "Show more" button appends another batch.
+  const [listRenderCap, setListRenderCap] = useState(200)
 
   const { data: transactions = [], isLoading } = useQuery({
     queryKey: ['transactions', activeCompany?.id],
@@ -104,23 +108,42 @@ export default function Transactions() {
       api.get('/ledgers', { params: activeCompany ? { company_id: activeCompany.id } : undefined }).then((r) => r.data.data ?? []),
   })
 
+  // De-duplicated ledger list — a ledger must never show twice even if the
+  // synced list happens to contain duplicate rows.
+  const uniqueLedgers = useMemo(() => {
+    const seen = new Set<string>()
+    return ledgers.filter((l) => {
+      const key = l.ledger_name.trim().toLowerCase()
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+  }, [ledgers])
+
+  // Shared options for the searchable row/bulk ledger pickers. Kept as one
+  // stable array so hundreds of pickers don't each rebuild a 1000+ item list.
+  const ledgerPickerOptions = useMemo(
+    () => uniqueLedgers.map((l) => ({ name: l.ledger_name, group: l.parent_group ?? undefined })),
+    [uniqueLedgers]
+  )
+
   // Ledgers grouped as bank accounts — the only valid choices for a statement's
   // bank side. Used by the "Bank account for statement" panel below.
   const bankLedgerOptions = useMemo(
     () =>
-      ledgers
+      uniqueLedgers
         .filter((l) => (l.parent_group ?? '').toLowerCase().includes('bank'))
         .map((l) => ({ name: l.ledger_name, group: l.parent_group ?? undefined })),
-    [ledgers]
+    [uniqueLedgers]
   )
 
   // Every ledger plus the "create new" entry, for the per-group assign picker.
   const assignOptions = useMemo(
     () => [
-      ...ledgers.map((l) => ({ name: l.ledger_name, group: l.parent_group ?? undefined })),
+      ...uniqueLedgers.map((l) => ({ name: l.ledger_name, group: l.parent_group ?? undefined })),
       { name: CREATE_NEW_LEDGER_LABEL },
     ],
-    [ledgers]
+    [uniqueLedgers]
   )
 
   // ----- Bank account for the selected statement -----------------------------
@@ -208,6 +231,38 @@ export default function Transactions() {
     })
   }, [transactions, search, statusFilter, voucherFilter, minAmount, maxAmount, sortBy, fileFilter])
 
+  // Windowed rendering: only mount `listRenderCap` rows. Selection/bulk actions
+  // still operate on the whole `filtered` set, so "select all" and bulk assign
+  // are unaffected — only the number of DOM rows changes.
+  const visibleTransactions = useMemo(
+    () => (listRenderCap >= filtered.length ? filtered : filtered.slice(0, listRenderCap)),
+    [filtered, listRenderCap]
+  )
+  const hasMoreTransactions = listRenderCap < filtered.length
+
+  // Any change to the filters/sort/company starts a fresh window.
+  useEffect(() => {
+    setListRenderCap(200)
+  }, [search, statusFilter, voucherFilter, minAmount, maxAmount, sortBy, fileFilter, activeCompany?.id])
+
+  // Auto-load the next batch when the sentinel below the last row scrolls near.
+  const loadMoreRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (viewMode !== 'LIST' || !hasMoreTransactions) return
+    const el = loadMoreRef.current
+    if (!el) return
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          setListRenderCap((c) => (c >= filtered.length ? c : c + 200))
+        }
+      },
+      { rootMargin: '400px' }
+    )
+    io.observe(el)
+    return () => io.disconnect()
+  }, [viewMode, hasMoreTransactions, filtered.length])
+
   const counts = useMemo(() => {
     const c = { Payment: 0, Receipt: 0, Contra: 0 }
     transactions.forEach((t) => {
@@ -250,14 +305,17 @@ export default function Transactions() {
     })
   }
 
-  const refresh = () => {
+  // Light refresh for actions that only change transactions/vouchers. The full
+  // ledger chart (which can be thousands of rows) and engine status are *not*
+  // re-fetched here — engine status polls itself, and ledgers are only pulled
+  // again when the action can actually add one.
+  const refresh = ({ ledgers: withLedgers = false }: { ledgers?: boolean } = {}) => {
     queryClient.invalidateQueries({ queryKey: ['transactions'] })
     queryClient.invalidateQueries({ queryKey: ['party-summary'] })
-    queryClient.invalidateQueries({ queryKey: ['ledgers'] })
     queryClient.invalidateQueries({ queryKey: ['mappings'] })
     queryClient.invalidateQueries({ queryKey: ['vouchers'] })
     queryClient.invalidateQueries({ queryKey: ['files'] })
-    queryClient.invalidateQueries({ queryKey: ['engine-status'] })
+    if (withLedgers) queryClient.invalidateQueries({ queryKey: ['ledgers'] })
   }
 
   const handleSyncLedgers = async () => {
@@ -279,7 +337,7 @@ export default function Transactions() {
       toast.success(
         `Synced ${data?.total ?? 0} ledger(s) from Tally${data?.created ? ` (${data.created} new)` : ''}`
       )
-      refresh()
+      refresh({ ledgers: true })
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Ledger sync failed')
     } finally {
@@ -292,7 +350,7 @@ export default function Transactions() {
     try {
       const res = await transactionsService.autoClassify(activeCompany?.id, false)
       toast.success(`Auto-classified ${res.updated} transaction(s) (${res.rules_applied} custom rules)`)
-      refresh()
+      refresh({ ledgers: true })
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Auto-classify failed')
     } finally {
@@ -407,7 +465,7 @@ export default function Transactions() {
       )
       setCreateForGroup(null)
       setNewLedgerName('')
-      refresh()
+      refresh({ ledgers: true })
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to create ledger')
     } finally {
@@ -682,16 +740,14 @@ export default function Transactions() {
                 <button onClick={() => handleBulk('REJECT')} disabled={busy} className="btn-secondary btn-sm">
                   <X className="h-3.5 w-3.5 text-rose-600" /> Reject
                 </button>
-                <select
+                <LedgerPicker
                   value={bulkLedger}
-                  onChange={(e) => setBulkLedger(e.target.value)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-brand-500 focus:outline-none"
-                >
-                  <option value="">Assign ledger…</option>
-                  {ledgers.map((l) => (
-                    <option key={l.id} value={l.ledger_name}>{l.ledger_name}</option>
-                  ))}
-                </select>
+                  onChange={setBulkLedger}
+                  options={ledgerPickerOptions}
+                  emptyLabel="Assign ledger…"
+                  ariaLabel="Assign ledger to selected"
+                  className="w-56"
+                />
                 <button onClick={handleBulkAssign} disabled={busy || !bulkLedger} className="btn-primary btn-sm">
                   <FilePlus2 className="h-3.5 w-3.5" /> Apply
                 </button>
@@ -912,7 +968,7 @@ export default function Transactions() {
                     </td>
                   </tr>
                 )}
-                {filtered.map((t) => {
+                {visibleTransactions.map((t) => {
                   const currentLedger = t.approved_ledger || t.suggested_ledger || ''
                   const simpleText = t.narration_cleaned || t.narration
                   return (
@@ -946,20 +1002,14 @@ export default function Transactions() {
                         {t.credit_amount !== '0.00' ? `₹${Number(t.credit_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
                       </td>
                       <td>
-                        <select
+                        <LedgerPicker
                           value={currentLedger}
-                          onChange={(e) => handleLedgerChange(t, e.target.value)}
-                          className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-brand-500 focus:outline-none"
-                          aria-label="Assigned ledger"
-                        >
-                          <option value="">Select ledger…</option>
-                          {currentLedger && !ledgers.some((l) => l.ledger_name === currentLedger) && (
-                            <option value={currentLedger}>{currentLedger}</option>
-                          )}
-                          {ledgers.map((l) => (
-                            <option key={l.id} value={l.ledger_name}>{l.ledger_name}</option>
-                          ))}
-                        </select>
+                          onChange={(name) => handleLedgerChange(t, name)}
+                          options={ledgerPickerOptions}
+                          emptyLabel="Select ledger…"
+                          ariaLabel="Assigned ledger"
+                          className="min-w-[12rem]"
+                        />
                       </td>
                       <td className="text-slate-600">
                         {t.bank_ledger || t.bank_name || t.account_number ? (
@@ -1014,6 +1064,19 @@ export default function Transactions() {
                     </tr>
                   )
                 })}
+                {hasMoreTransactions && (
+                  <tr>
+                    <td colSpan={11} className="px-4 py-4 text-center">
+                      <div ref={loadMoreRef} />
+                      <button
+                        onClick={() => setListRenderCap((c) => c + 200)}
+                        className="btn-secondary btn-sm"
+                      >
+                        Show more ({filtered.length - listRenderCap} remaining)
+                      </button>
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

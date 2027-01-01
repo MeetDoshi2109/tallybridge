@@ -24,6 +24,7 @@ from sqlalchemy import select, update, delete
 
 from app.api.dependencies import get_db, require_auth
 from app.database.models import Transaction, UploadedFile, Reconciliation, LedgerMapping, Ledger
+from app.database.ledger_utils import get_or_create_ledger
 from app.core.exceptions import NotFoundError
 from app.ai.narration_parser import parse_narration
 from app.ai.classifier import NarrationClassifier, get_parent_group
@@ -317,9 +318,12 @@ async def auto_classify_transactions(body: dict | None = None, db: AsyncSession 
         existing_rows = (
             await db.execute(select(Ledger.ledger_name).where(Ledger.company_id == company_id))
         ).all()
-        existing_set = {r[0] for r in existing_rows}
-        for name in sorted(suggested_names - existing_set):
-            db.add(Ledger(company_id=company_id, ledger_name=name, parent_group=get_parent_group(name)))
+        existing_set = {(r[0] or "").strip().lower() for r in existing_rows}
+        for name in sorted(suggested_names):
+            if name.lower() in existing_set:
+                continue
+            await get_or_create_ledger(db, company_id, name, get_parent_group(name))
+            existing_set.add(name.lower())
             created_ledgers += 1
 
     await db.commit()
@@ -345,15 +349,10 @@ async def bulk_assign_ledger(body: dict, db: AsyncSession = Depends(get_db)):
 
     rule_created = False
     if remember_rule and company_id and rule_pattern:
-        ledger = (
-            await db.execute(
-                select(Ledger).where(Ledger.company_id == company_id, Ledger.ledger_name == ledger_name)
-            )
-        ).scalar_one_or_none()
-        if not ledger:
-            ledger = Ledger(company_id=company_id, ledger_name=ledger_name, parent_group=get_parent_group(ledger_name))
-            db.add(ledger)
-            await db.flush()
+        # The shared helper returns the existing ledger (or creates it once),
+        # so a duplicate ledger name can never raise MultipleResultsFound --
+        # which surfaced as "Something went wrong…".
+        ledger = await get_or_create_ledger(db, company_id, ledger_name, get_parent_group(ledger_name))
         db.add(LedgerMapping(
             company_id=company_id,
             narration_pattern=rule_pattern.upper(),

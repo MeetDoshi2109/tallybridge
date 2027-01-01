@@ -8,9 +8,9 @@ class Transaction(Base):
     __tablename__ = "transactions"
 
     id                 = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
-    file_id            = Column(String, ForeignKey("uploaded_files.id"), nullable=False)
+    file_id            = Column(String, ForeignKey("uploaded_files.id"), nullable=False, index=True)
     source_type        = Column(String, nullable=False)   # BANK_STATEMENT | EXCEL_ACCOUNTING
-    transaction_date   = Column(String, nullable=False)   # ISO date string
+    transaction_date   = Column(String, nullable=False, index=True)   # ISO date string
     value_date         = Column(String)
     narration          = Column(String, nullable=False)   # original, never overwritten
     narration_cleaned  = Column(String)                   # sanitised version

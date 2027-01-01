@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.database.models import Voucher, VoucherEntry, Ledger, Transaction, UploadedFile
+from app.database.ledger_utils import get_or_create_ledger
 from app.modules.voucher_engine.type_detector import detect_voucher_type
 from app.modules.bank_detection.detector import format_bank_ledger
 
@@ -133,16 +134,7 @@ class VoucherGenerator:
     async def _get_or_create_ledger_id(
         self, ledger_name: str, company_id: str, db: AsyncSession
     ) -> str:
-        result = await db.execute(
-            select(Ledger).where(
-                Ledger.company_id == company_id,
-                Ledger.ledger_name == ledger_name,
-            )
-        )
-        existing = result.scalar_one_or_none()
-        if existing:
-            return existing.id
-        new_ledger = Ledger(company_id=company_id, ledger_name=ledger_name)
-        db.add(new_ledger)
-        await db.flush()
-        return new_ledger.id
+        # Route through the shared helper: returns one row even if the company
+        # historically held duplicates, and never inserts a second row for a name.
+        ledger = await get_or_create_ledger(db, company_id, ledger_name)
+        return ledger.id

@@ -78,6 +78,36 @@ async def init_db() -> None:
         if "file_id" not in vcols:
             await conn.execute(text("ALTER TABLE vouchers ADD COLUMN file_id VARCHAR"))
 
+    # --- Ledger uniqueness migration ---------------------------------------
+    # A ledger must be unique per company by name. Older installs could hold
+    # duplicate rows (a repeated Tally sync inserted a second row per ledger),
+    # which showed every ledger twice and made "assign ledger" fail. Collapse any
+    # duplicates that already exist, then add the unique index so it can never
+    # recur -- for any company, existing or new. Runs on every boot; harmless
+    # when there is nothing to fix.
+    from app.database.ledger_utils import dedupe_ledgers, get_or_create_ledger
+    async with AsyncSessionLocal() as session:
+        company_ids = [
+            row[0]
+            for row in (await session.execute(text("SELECT DISTINCT company_id FROM ledgers"))).fetchall()
+        ]
+        for cid in company_ids:
+            await dedupe_ledgers(session, cid)
+        await session.commit()
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_ledger_company_name "
+                "ON ledgers(company_id, lower(trim(ledger_name)))"
+            )
+        )
+        # Hot-path indexes for the company-scoped list endpoints. Safe to run on
+        # every boot; they only speed up reads.
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_uploaded_files_company_id ON uploaded_files(company_id)"))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_transactions_file_id ON transactions(file_id)"))
+        await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_transactions_transaction_date ON transactions(transaction_date)"))
+
     # Seed default organisation, company, and common Tally ledgers on first boot
     async with AsyncSessionLocal() as session:
         existing_org = (await session.execute(select(models.Organisation).limit(1))).scalar_one_or_none()
@@ -110,7 +140,7 @@ async def init_db() -> None:
                 ("Suspense Account", "Suspense A/c"),
             ]
             for name, group in starter_ledgers:
-                session.add(models.Ledger(company_id=company.id, ledger_name=name, parent_group=group))
+                await get_or_create_ledger(session, company.id, name, group)
             await session.commit()
 
     # Backfill vouchers.file_id for rows created before the column existed, so

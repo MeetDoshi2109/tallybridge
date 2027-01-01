@@ -41,7 +41,13 @@ export default function Import() {
   const { data: uploadedFiles = [], isLoading } = useQuery({
     queryKey: ['files', activeCompany?.id],
     queryFn: () => filesService.list(activeCompany?.id),
-    refetchInterval: 4000,
+    // Poll only while a file is actually being extracted; idle screens stop
+    // hitting the API every few seconds (which was a big source of lag).
+    refetchInterval: (query) => {
+      const files = query.state.data as UploadedFile[] | undefined
+      const busy = files?.some((f) => f.status === 'PROCESSING' || f.status === 'UPLOADED')
+      return busy ? 3000 : false
+    },
   })
 
   // Bank ledgers pulled from the open Tally company (group "Bank Accounts").
@@ -52,13 +58,18 @@ export default function Import() {
     enabled: !!activeCompany,
   })
 
-  const bankLedgerOptions = useMemo(
-    () =>
-      ledgers
-        .filter((l) => (l.parent_group ?? '').toLowerCase().includes('bank'))
-        .map((l) => ({ name: l.ledger_name, group: l.parent_group ?? undefined })),
-    [ledgers]
-  )
+  const bankLedgerOptions = useMemo(() => {
+    const seen = new Set<string>()
+    return ledgers
+      .filter((l) => (l.parent_group ?? '').toLowerCase().includes('bank'))
+      .filter((l) => {
+        const key = l.ledger_name.trim().toLowerCase()
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      .map((l) => ({ name: l.ledger_name, group: l.parent_group ?? undefined }))
+  }, [ledgers])
 
   // Ledger syncing for the active company is handled globally by
   // useCompanyLedgerSync, so the bank list here stays current across swaps.

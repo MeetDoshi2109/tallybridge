@@ -19,6 +19,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.database.connection import AsyncSessionLocal
 from app.database.models import UploadedFile, ProcessingJob, Transaction, Ledger, LedgerMapping
+from app.database.ledger_utils import get_or_create_ledger
 from app.modules.document_parser.parser import DocumentParser, validate_source
 from app.modules.document_parser.encryption import (
     PROTECTABLE_TYPES,
@@ -183,7 +184,7 @@ async def _run(job_id: str, opts: dict, db: AsyncSession) -> None:
     # 6. Persist transactions & ensure auto-selected ledgers exist for this company
     await _set_job_status(db, job_id, "RUNNING", progress=85, stage="Saving transactions")
     existing_ledgers = {
-        r[0]
+        (r[0] or "").strip().lower()
         for r in (await db.execute(select(Ledger.ledger_name).where(Ledger.company_id == file_record.company_id))).all()
     }
     saved = 0
@@ -198,10 +199,12 @@ async def _run(job_id: str, opts: dict, db: AsyncSession) -> None:
             .on_conflict_do_nothing(index_elements=["idempotency_key"])
         )
         saved += result.rowcount or 0
-        led = data.get("suggested_ledger")
-        if led and led not in existing_ledgers:
-            db.add(Ledger(company_id=file_record.company_id, ledger_name=led, parent_group=get_parent_group(led)))
-            existing_ledgers.add(led)
+        led = (data.get("suggested_ledger") or "").strip()
+        if led and led.lower() not in existing_ledgers:
+            # Go through the shared helper so a name that a concurrent import
+            # just inserted is reused instead of raising a UNIQUE violation.
+            await get_or_create_ledger(db, file_record.company_id, led, get_parent_group(led))
+            existing_ledgers.add(led.lower())
 
     file_record.status = "PROCESSED"
     await db.commit()

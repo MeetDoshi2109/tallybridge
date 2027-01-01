@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, DateTime, ForeignKey, Integer, func
+from sqlalchemy import Column, String, DateTime, ForeignKey, Integer, Index, func
 from sqlalchemy.orm import relationship
 from app.database.connection import Base
 import uuid
@@ -14,6 +14,19 @@ class Ledger(Base):
     tally_guid      = Column(String)
     tally_master_guid = Column(String)
     created_at      = Column(DateTime, server_default=func.now())
+
+    # A ledger must be unique per company by name (case-insensitive, trimmed).
+    # Without this, a repeated Tally sync inserted a second row for every ledger,
+    # so each ledger showed up twice and "assign ledger" failed with
+    # MultipleResultsFound. This expression index makes that impossible.
+    __table_args__ = (
+        Index(
+            "idx_ledger_company_name",
+            "company_id",
+            func.lower(func.trim(ledger_name)),
+            unique=True,
+        ),
+    )
 
     company         = relationship("Company", back_populates="ledgers")
     ledger_mappings = relationship("LedgerMapping", back_populates="ledger", lazy="select")
