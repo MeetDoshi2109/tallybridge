@@ -74,6 +74,19 @@ export default function Settings() {
       queryClient.invalidateQueries({ queryKey: ['transactions'] })
       queryClient.invalidateQueries({ queryKey: ['vouchers'] })
 
+      // Pull the full chart of accounts (all bank accounts + ledgers) for the
+      // company that stays active after reconnecting.
+      if (activeCompany) {
+        api
+          .post('/ledgers/sync', { company_id: activeCompany.id, tally_version: activeCompany.tally_version })
+          .then((r) => {
+            if (r.data?.success !== false) queryClient.invalidateQueries({ queryKey: ['ledgers'] })
+          })
+          .catch(() => {
+            /* Ledger sync is best-effort here; the manual sync button reports errors. */
+          })
+      }
+
       setConnectSummary(summary)
       const savedFiles = summary.reduce((n, s) => n + s.files, 0)
       const savedTxns = summary.reduce((n, s) => n + s.transactions, 0)

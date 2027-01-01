@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
+import { useState, useCallback, useMemo } from 'react'
 import { useDropzone } from 'react-dropzone'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Upload, FileText, X, Trash2, Sparkles, CheckCircle2, AlertCircle, Loader2, RefreshCw, Lock, KeyRound, Landmark } from 'lucide-react'
@@ -37,7 +37,6 @@ export default function Import() {
   const [submittingPassword, setSubmittingPassword] = useState(false)
   const [bankLedger, setBankLedger] = useState('')
   const [bankAccount, setBankAccount] = useState('')
-  const autoSyncedRef = useRef<Set<string>>(new Set())
 
   const { data: uploadedFiles = [], isLoading } = useQuery({
     queryKey: ['files', activeCompany?.id],
@@ -61,20 +60,8 @@ export default function Import() {
     [ledgers]
   )
 
-  // Pull the latest ledgers from Tally once per company so newly created bank
-  // ledgers show up in the selector without a manual sync.
-  useEffect(() => {
-    if (!activeCompany || autoSyncedRef.current.has(activeCompany.id)) return
-    autoSyncedRef.current.add(activeCompany.id)
-    api
-      .post('/ledgers/sync', { company_id: activeCompany.id, tally_version: activeCompany.tally_version })
-      .then((res) => {
-        if (res.data.success !== false) queryClient.invalidateQueries({ queryKey: ['ledgers'] })
-      })
-      .catch(() => {
-        // Tally may not be running — syncing is retried from the Transactions view.
-      })
-  }, [activeCompany, queryClient])
+  // Ledger syncing for the active company is handled globally by
+  // useCompanyLedgerSync, so the bank list here stays current across swaps.
 
   const onDrop = useCallback((accepted: File[]) => {
     setFiles((prev) => [...prev, ...accepted])

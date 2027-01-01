@@ -3,8 +3,14 @@ import Sidebar from '../components/Sidebar'
 import TopBar from '../components/TopBar'
 import PushStatusBar from '../components/PushStatusBar'
 import DuplicatePrompt from '../components/DuplicatePrompt'
+import { useAppStore } from '../store/appStore'
+import { useCompanyLedgerSync } from '../hooks/useCompanyLedgerSync'
 
 export default function MainLayout() {
+  const { activeCompany } = useAppStore()
+  // Keep bank accounts + ledger options aligned with the active Tally company.
+  useCompanyLedgerSync(activeCompany)
+
   return (
     <div className="relative flex min-h-dvh flex-col bg-[#f5f7fb] lg:flex-row print:block print:min-h-0">
       {/* Ambient background wash — fixed so it always fills the viewport */}

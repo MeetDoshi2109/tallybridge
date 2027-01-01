@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef, Fragment } from 'react'
+import { useState, useMemo, useEffect, Fragment } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, X, Trash2, Search, FilePlus2, Sparkles, Download, Eye, EyeOff, Layers, List, Zap, ChevronDown, FileText, FileSpreadsheet, FileJson, Loader2, Info, RefreshCw } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -128,7 +128,6 @@ export default function Transactions() {
   const [bankLedgerValue, setBankLedgerValue] = useState('')
   const [bankAccountValue, setBankAccountValue] = useState('')
   const [savingBank, setSavingBank] = useState(false)
-  const autoSyncedRef = useRef<Set<string>>(new Set())
 
   // Keep the target file valid: fall back to the file filter, else the first file.
   useEffect(() => {
@@ -148,21 +147,9 @@ export default function Transactions() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bankFileId])
 
-  // Auto-sync ledgers from Tally once per company when the grouped view opens,
-  // so newly created Tally ledgers appear in the assign list without a manual click.
-  useEffect(() => {
-    if (viewMode !== 'GROUPED' || !activeCompany) return
-    if (autoSyncedRef.current.has(activeCompany.id)) return
-    autoSyncedRef.current.add(activeCompany.id)
-    api
-      .post('/ledgers/sync', { company_id: activeCompany.id, tally_version: activeCompany.tally_version })
-      .then((res) => {
-        if (res.data.success !== false) queryClient.invalidateQueries({ queryKey: ['ledgers'] })
-      })
-      .catch(() => {
-        // Tally may not be running — the manual "Sync ledgers from Tally" button reports errors.
-      })
-  }, [viewMode, activeCompany, queryClient])
+  // Auto-sync of ledgers for the active company is handled globally
+  // (see useCompanyLedgerSync), so every sync/company-swap refreshes the
+  // bank accounts and ledger options used here.
 
   const handleSaveBank = async () => {
     if (!bankFileId) return
