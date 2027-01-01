@@ -97,18 +97,24 @@ class VoucherGenerator:
         """Bank-side ledger label for the voucher.
 
         Priority:
-          1. Bank name + account number detected from the source statement
+          1. The exact Tally bank ledger the user selected for the statement
+             (stored on the file as ``bank_ledger``) — used verbatim.
+          2. Bank name + account number detected from the source statement
              (e.g. "HDFC Bank A/c 123456").
-          2. Any existing bank ledger already defined for the company.
+          3. Any existing bank ledger already defined for the company.
         """
         if tx.file_id:
             file_result = await db.execute(
-                select(UploadedFile.bank_name, UploadedFile.account_number).where(
-                    UploadedFile.id == tx.file_id
-                )
+                select(
+                    UploadedFile.bank_name,
+                    UploadedFile.account_number,
+                    UploadedFile.bank_ledger,
+                ).where(UploadedFile.id == tx.file_id)
             )
             row = file_result.one_or_none()
             if row:
+                if row[2]:
+                    return row[2]
                 label = format_bank_ledger(row[0], row[1])
                 if label:
                     return label

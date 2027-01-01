@@ -128,7 +128,7 @@ async def sync_ledgers(body: dict, db: AsyncSession = Depends(get_db)):
         tally_ledgers = await adapter.get_ledgers(company.company_name)
     except Exception as exc:  # noqa: BLE001
         raise TallyConnectionError(
-            f"Could not fetch ledgers from Tally at {host}:{port}. Make sure Tally is running "
+            f"Could not fetch ledgers from Tally at {host}:{port} ({exc}). Make sure Tally is running "
             "with this company open and the XML/HTTP port enabled "
             "(F1 → Settings → Advanced Configuration), then try again."
         ) from exc

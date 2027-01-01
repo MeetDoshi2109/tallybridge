@@ -17,6 +17,7 @@ class UploadedFile(Base):
     status      = Column(String, default="UPLOADED")  # UPLOADED | PROCESSING | PROCESSED | FAILED
     bank_name      = Column(String)   # detected bank (bank statements only)
     account_number = Column(String)   # detected account number (best-effort)
+    bank_ledger    = Column(String)   # exact Tally bank ledger chosen by the user
     created_at  = Column(DateTime, server_default=func.now())
 
     company          = relationship("Company", back_populates="uploaded_files")

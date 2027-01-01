@@ -21,6 +21,7 @@ export interface Transaction {
   approval_status: 'PENDING' | 'APPROVED' | 'REJECTED'
   bank_name: string | null
   account_number: string | null
+  bank_ledger: string | null
 }
 
 export interface PartyGroup {

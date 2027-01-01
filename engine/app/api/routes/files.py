@@ -75,6 +75,8 @@ async def upload_file(
     file: UploadFile = File(...),
     company_id: str = Form(...),
     source_type: str = Form(...),
+    bank_ledger: str | None = Form(None),
+    account_number: str | None = Form(None),
     db: AsyncSession = Depends(get_db),
 ):
     content = await file.read()
@@ -116,6 +118,8 @@ async def upload_file(
         file_hash=file_hash,
         file_path=str(dest),
         status=PASSWORD_REQUIRED if password_required else "UPLOADED",
+        bank_ledger=(bank_ledger or "").strip() or None,
+        account_number=(account_number or "").strip() or None,
     )
     db.add(record)
     await db.commit()
@@ -155,6 +159,7 @@ async def list_files(company_id: str | None = None, db: AsyncSession = Depends(g
             "status": f.status,
             "bank_name": f.bank_name,
             "account_number": f.account_number,
+            "bank_ledger": f.bank_ledger,
             "transaction_count": tx_count,
             "progress": job.progress if job else 0,
             "stage": job.current_stage if job else None,
@@ -182,11 +187,40 @@ async def get_file(file_id: str, db: AsyncSession = Depends(get_db)):
         "status": record.status,
         "bank_name": record.bank_name,
         "account_number": record.account_number,
+        "bank_ledger": record.bank_ledger,
         "transaction_count": tx_count,
         "progress": job.progress if job else 0,
         "stage": job.current_stage if job else None,
         "error_message": job.error_message if job else None,
         "created_at": str(record.created_at),
+    })
+
+
+@router.patch("/files/{file_id}/bank")
+async def set_file_bank(file_id: str, body: dict, db: AsyncSession = Depends(get_db)):
+    """Set the Tally bank ledger (and optional account number) for a statement.
+
+    One bank account applies to a whole uploaded statement, so the choice is
+    stored on the file and used whenever that file's vouchers are generated —
+    overriding the automatically detected bank.
+    """
+    result = await db.execute(select(UploadedFile).where(UploadedFile.id == file_id))
+    record = result.scalar_one_or_none()
+    if not record:
+        raise NotFoundError("File", file_id)
+
+    if "bank_ledger" in body:
+        record.bank_ledger = (body.get("bank_ledger") or "").strip() or None
+    if "account_number" in body:
+        record.account_number = (body.get("account_number") or "").strip() or None
+
+    await db.commit()
+    await db.refresh(record)
+    return _ok({
+        "file_id": record.id,
+        "bank_name": record.bank_name,
+        "account_number": record.account_number,
+        "bank_ledger": record.bank_ledger,
     })
 
 

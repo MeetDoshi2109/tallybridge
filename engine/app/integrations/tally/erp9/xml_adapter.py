@@ -4,7 +4,7 @@ ERP 9 uses a different XML envelope structure from TallyPrime.
 JSON integration is NOT assumed for ERP 9.
 Reference: https://help.tallysolutions.com/article/DeveloperReference/integration-capabilities/using_XML_interface.htm
 """
-from app.integrations.tally.base_adapter import TallyAdapter
+from app.integrations.tally.base_adapter import TallyAdapter, parse_ledgers
 from app.integrations.tally.connection import TallyConnection
 from app.integrations.tally.response_handler import TallyResponseHandler
 from app.integrations.tally.erp9 import templates
@@ -28,9 +28,23 @@ class TallyERP9XMLAdapter(TallyAdapter):
         return await self._conn.get_companies()
 
     async def get_ledgers(self, company_name: str) -> list[dict]:
-        xml  = templates.ledger_export_xml(company_name)
-        resp = await self._conn.post_xml(xml)
-        return self._parse_ledgers(resp)
+        # Try the Collection export first, then the classic report. If every
+        # request errored, re-raise so the API shows a connection message.
+        last_exc: Exception | None = None
+        last_xml = ""
+        for request in (templates.ledger_export_xml, templates.ledger_export_xml_report):
+            try:
+                resp = await self._conn.post_xml(request(company_name))
+            except Exception as exc:  # noqa: BLE001
+                last_exc = exc
+                continue
+            last_xml = resp or ""
+            ledgers = parse_ledgers(last_xml)
+            if ledgers:
+                return ledgers
+        if last_exc is not None and not last_xml:
+            raise last_exc
+        return parse_ledgers(last_xml)
 
     async def import_vouchers(
         self,
@@ -55,12 +69,3 @@ class TallyERP9XMLAdapter(TallyAdapter):
 
     async def parse_response(self, response_text: str) -> dict:
         return self._handler.parse_import_response(response_text)
-
-    def _parse_ledgers(self, xml: str) -> list[dict]:
-        import re
-        names   = re.findall(r"<NAME[^>]*>(.*?)</NAME>", xml, re.IGNORECASE)
-        parents = re.findall(r"<PARENT[^>]*>(.*?)</PARENT>", xml, re.IGNORECASE)
-        return [
-            {"ledger_name": n.strip(), "parent_group": parents[i].strip() if i < len(parents) else ""}
-            for i, n in enumerate(names)
-        ]

@@ -13,6 +13,36 @@ DATE_INPUT_FORMATS = (
 
 
 def ledger_export_xml(company_name: str) -> str:
+    """Primary ledger export: a Collection of Ledger masters (Tally.ERP 9)."""
+    return f"""<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>TBAllLedgers</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        <SVCURRENTCOMPANY>{_esc(company_name)}</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+      <TDL>
+        <TDLMESSAGE>
+          <COLLECTION NAME="TBAllLedgers" ISMODIFY="No">
+            <TYPE>Ledger</TYPE>
+            <NATIVEMETHOD>Name</NATIVEMETHOD>
+            <NATIVEMETHOD>Parent</NATIVEMETHOD>
+          </COLLECTION>
+        </TDLMESSAGE>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>"""
+
+
+def ledger_export_xml_report(company_name: str) -> str:
+    """Fallback ledger export: the classic "List of Accounts" report."""
     return f"""<ENVELOPE>
   <HEADER>
     <VERSION>1</VERSION>

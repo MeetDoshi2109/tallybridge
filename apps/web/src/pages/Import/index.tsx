@@ -1,14 +1,16 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { useDropzone } from 'react-dropzone'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Upload, FileText, X, Trash2, Sparkles, CheckCircle2, AlertCircle, Loader2, RefreshCw, Lock, KeyRound } from 'lucide-react'
+import { Upload, FileText, X, Trash2, Sparkles, CheckCircle2, AlertCircle, Loader2, RefreshCw, Lock, KeyRound, Landmark } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import toast from 'react-hot-toast'
 import { clsx } from 'clsx'
 import { filesService, type UploadedFile } from '../../services/files'
+import { api } from '../../services/api'
 import { useAppStore } from '../../store/appStore'
 import { PageHeader, SectionCard, EmptyState } from '../../components/ui'
 import PasswordPrompt from '../../components/PasswordPrompt'
+import LedgerPicker from '../../components/LedgerPicker'
 
 const ACCEPTED = {
   'application/pdf': ['.pdf'],

@@ -56,6 +56,8 @@ async def init_db() -> None:
             await conn.execute(text("ALTER TABLE uploaded_files ADD COLUMN bank_name VARCHAR"))
         if "account_number" not in cols:
             await conn.execute(text("ALTER TABLE uploaded_files ADD COLUMN account_number VARCHAR"))
+        if "bank_ledger" not in cols:
+            await conn.execute(text("ALTER TABLE uploaded_files ADD COLUMN bank_ledger VARCHAR"))
 
         # processing_jobs gains granular progress columns so the UI can show a
         # real progress indicator instead of an indefinite spinner.

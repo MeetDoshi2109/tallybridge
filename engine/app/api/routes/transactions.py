@@ -61,20 +61,27 @@ def _tx_dict(t: Transaction, bank_map: dict | None = None) -> dict:
         "approval_status":   t.approval_status,
         "bank_name":         bank.get("bank_name"),
         "account_number":    bank.get("account_number"),
+        "bank_ledger":       bank.get("bank_ledger"),
     }
 
 
 async def _bank_info_map(file_ids, db: AsyncSession) -> dict:
-    """Map file_id → {bank_name, account_number} for the given source files."""
+    """Map file_id → {bank_name, account_number, bank_ledger} for the source files."""
     ids = {fid for fid in file_ids if fid}
     if not ids:
         return {}
     result = await db.execute(
-        select(UploadedFile.id, UploadedFile.bank_name, UploadedFile.account_number).where(
-            UploadedFile.id.in_(ids)
-        )
+        select(
+            UploadedFile.id,
+            UploadedFile.bank_name,
+            UploadedFile.account_number,
+            UploadedFile.bank_ledger,
+        ).where(UploadedFile.id.in_(ids))
     )
-    return {row[0]: {"bank_name": row[1], "account_number": row[2]} for row in result.all()}
+    return {
+        row[0]: {"bank_name": row[1], "account_number": row[2], "bank_ledger": row[3]}
+        for row in result.all()
+    }
 
 
 EXPORT_HEADERS = [

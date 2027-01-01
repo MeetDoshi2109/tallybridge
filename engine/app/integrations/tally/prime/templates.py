@@ -13,6 +13,42 @@ DATE_INPUT_FORMATS = (
 
 
 def ledger_export_xml(company_name: str) -> str:
+    """Primary ledger export: a Collection of Ledger masters.
+
+    A Collection request (the same shape that reliably lists companies) returns
+    one ``<LEDGER NAME="..">`` block per ledger with its ``<PARENT>`` group,
+    which is what the ledger picker needs. The classic "List of Accounts" report
+    is kept as a fallback (see ``ledger_export_xml_report``).
+    """
+    return f"""<ENVELOPE>
+  <HEADER>
+    <VERSION>1</VERSION>
+    <TALLYREQUEST>Export</TALLYREQUEST>
+    <TYPE>Collection</TYPE>
+    <ID>TBAllLedgers</ID>
+  </HEADER>
+  <BODY>
+    <DESC>
+      <STATICVARIABLES>
+        <SVEXPORTFORMAT>$$SysName:XML</SVEXPORTFORMAT>
+        <SVCURRENTCOMPANY>{_esc(company_name)}</SVCURRENTCOMPANY>
+      </STATICVARIABLES>
+      <TDL>
+        <TDLMESSAGE>
+          <COLLECTION NAME="TBAllLedgers" ISMODIFY="No">
+            <TYPE>Ledger</TYPE>
+            <NATIVEMETHOD>Name</NATIVEMETHOD>
+            <NATIVEMETHOD>Parent</NATIVEMETHOD>
+          </COLLECTION>
+        </TDLMESSAGE>
+      </TDL>
+    </DESC>
+  </BODY>
+</ENVELOPE>"""
+
+
+def ledger_export_xml_report(company_name: str) -> str:
+    """Fallback ledger export: the classic "List of Accounts" report."""
     return f"""<ENVELOPE>
   <HEADER>
     <TALLYREQUEST>Export Data</TALLYREQUEST>

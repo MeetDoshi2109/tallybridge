@@ -1,4 +1,4 @@
-import { useState, useMemo, Fragment } from 'react'
+import { useState, useMemo, useEffect, useRef, Fragment } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, X, Trash2, Search, FilePlus2, Sparkles, Download, Eye, EyeOff, Layers, List, Zap, ChevronDown, FileText, FileSpreadsheet, FileJson, Loader2, Info, RefreshCw } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -8,6 +8,7 @@ import { filesService, UploadedFile } from '../../services/files'
 import { useAppStore } from '../../store/appStore'
 import { api } from '../../services/api'
 import { PageHeader, EmptyState } from '../../components/ui'
+import LedgerPicker from '../../components/LedgerPicker'
 
 function statusBadge(status: string) {
   return clsx('badge', {
@@ -33,8 +34,8 @@ function modeBadge(mode: string) {
   return 'badge badge-gray'
 }
 
-// Sentinel value used by the group dropdown to open the "create ledger" dialog.
-const CREATE_NEW_LEDGER = '__create_new_ledger__'
+// Sentinel label used by the group picker to open the "create ledger" dialog.
+const CREATE_NEW_LEDGER_LABEL = '+ Create new ledger & assign all…'
 
 // Full set of Tally parent groups a ledger can be created under.
 const PARENT_GROUPS = [
@@ -97,11 +98,89 @@ export default function Transactions() {
     enabled: viewMode === 'GROUPED',
   })
 
-  const { data: ledgers = [] } = useQuery<{ id: string; ledger_name: string }[]>({
+  const { data: ledgers = [] } = useQuery<{ id: string; ledger_name: string; parent_group?: string | null }[]>({
     queryKey: ['ledgers', activeCompany?.id],
     queryFn: () =>
       api.get('/ledgers', { params: activeCompany ? { company_id: activeCompany.id } : undefined }).then((r) => r.data.data ?? []),
   })
+
+  // Ledgers grouped as bank accounts — the only valid choices for a statement's
+  // bank side. Used by the "Bank account for statement" panel below.
+  const bankLedgerOptions = useMemo(
+    () =>
+      ledgers
+        .filter((l) => (l.parent_group ?? '').toLowerCase().includes('bank'))
+        .map((l) => ({ name: l.ledger_name, group: l.parent_group ?? undefined })),
+    [ledgers]
+  )
+
+  // Every ledger plus the "create new" entry, for the per-group assign picker.
+  const assignOptions = useMemo(
+    () => [
+      ...ledgers.map((l) => ({ name: l.ledger_name, group: l.parent_group ?? undefined })),
+      { name: CREATE_NEW_LEDGER_LABEL },
+    ],
+    [ledgers]
+  )
+
+  // ----- Bank account for the selected statement -----------------------------
+  const [bankFileId, setBankFileId] = useState('')
+  const [bankLedgerValue, setBankLedgerValue] = useState('')
+  const [bankAccountValue, setBankAccountValue] = useState('')
+  const [savingBank, setSavingBank] = useState(false)
+  const autoSyncedRef = useRef<Set<string>>(new Set())
+
+  // Keep the target file valid: fall back to the file filter, else the first file.
+  useEffect(() => {
+    if (viewMode !== 'GROUPED') return
+    setBankFileId((prev) => {
+      if (prev && files.some((f) => f.file_id === prev)) return prev
+      if (fileFilter !== 'ALL') return fileFilter
+      return files[0]?.file_id ?? ''
+    })
+  }, [viewMode, fileFilter, files])
+
+  // Load the file's saved bank account whenever the target file changes.
+  useEffect(() => {
+    const f = files.find((x) => x.file_id === bankFileId)
+    setBankLedgerValue(f?.bank_ledger ?? '')
+    setBankAccountValue(f?.account_number ?? '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bankFileId, files])
+
+  // Auto-sync ledgers from Tally once per company when the grouped view opens,
+  // so newly created Tally ledgers appear in the assign list without a manual click.
+  useEffect(() => {
+    if (viewMode !== 'GROUPED' || !activeCompany) return
+    if (autoSyncedRef.current.has(activeCompany.id)) return
+    autoSyncedRef.current.add(activeCompany.id)
+    api
+      .post('/ledgers/sync', { company_id: activeCompany.id, tally_version: activeCompany.tally_version })
+      .then((res) => {
+        if (res.data.success !== false) queryClient.invalidateQueries({ queryKey: ['ledgers'] })
+      })
+      .catch(() => {
+        // Tally may not be running — the manual "Sync ledgers from Tally" button reports errors.
+      })
+  }, [viewMode, activeCompany, queryClient])
+
+  const handleSaveBank = async () => {
+    if (!bankFileId) return
+    setSavingBank(true)
+    try {
+      await filesService.setBank(bankFileId, {
+        bankLedger: bankLedgerValue.trim() || null,
+        accountNumber: bankAccountValue.trim() || null,
+      })
+      toast.success('Bank account saved for this statement')
+      queryClient.invalidateQueries({ queryKey: ['files'] })
+      queryClient.invalidateQueries({ queryKey: ['transactions'] })
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not save bank account')
+    } finally {
+      setSavingBank(false)
+    }
+  }
 
   const filtered = useMemo(() => {
     const min = minAmount.trim() ? Number(minAmount) : null
@@ -637,6 +716,70 @@ export default function Transactions() {
 
       {/* GROUPED VIEW (FastInflow Bulk Suspense Clearing) */}
       {viewMode === 'GROUPED' && (
+        <div className="space-y-4">
+          {/* Bank account for the statement — overrides auto-detection. */}
+          {files.length > 0 && (
+            <div className="card p-4">
+              <div className="mb-3 flex items-start gap-2">
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" />
+                <div>
+                  <p className="text-sm font-semibold text-slate-800">Bank account for this statement</p>
+                  <p className="text-xs text-slate-500">
+                    Select the Tally bank ledger this statement belongs to. It overrides auto-detection and is used for every voucher generated from this file.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-end gap-3">
+                <div className="min-w-[14rem] flex-1">
+                  <label className="label mb-1 block">Statement</label>
+                  <select
+                    value={bankFileId}
+                    onChange={(e) => setBankFileId(e.target.value)}
+                    className="input"
+                    aria-label="Select statement"
+                  >
+                    {files.map((f) => (
+                      <option key={f.file_id} value={f.file_id}>
+                        {f.filename} — {f.transaction_count} txn{f.transaction_count === 1 ? '' : 's'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="min-w-[16rem] flex-1">
+                  <label className="label mb-1 block">Bank ledger (from Tally)</label>
+                  <LedgerPicker
+                    value={bankLedgerValue}
+                    options={bankLedgerOptions}
+                    onChange={setBankLedgerValue}
+                    ariaLabel="Bank ledger"
+                    emptyLabel="Search bank ledger…"
+                    placeholder="Search bank ledger…"
+                    allowCustom
+                  />
+                </div>
+                <div className="w-44">
+                  <label className="label mb-1 block">Account number</label>
+                  <input
+                    type="text"
+                    value={bankAccountValue}
+                    onChange={(e) => setBankAccountValue(e.target.value)}
+                    placeholder="e.g. 1234567890"
+                    className="input"
+                    aria-label="Account number"
+                  />
+                </div>
+                <button
+                  onClick={handleSaveBank}
+                  disabled={savingBank || !bankFileId}
+                  className="btn-primary btn-sm"
+                >
+                  {savingBank ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                  Save
+                </button>
+              </div>
+            </div>
+          )}
+
         <div className="card-flush">
           <div className="overflow-x-auto">
             <table className="data-table">
@@ -696,23 +839,18 @@ export default function Transactions() {
                           {g.total_credit !== '0.00' ? `₹${Number(g.total_credit).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
                         </td>
                         <td>
-                          <select
+                          <LedgerPicker
                             value={g.suggested_ledger}
-                            onChange={(e) => {
-                              if (e.target.value === CREATE_NEW_LEDGER) openCreateLedger(g)
-                              else handleGroupAssign(g, e.target.value)
+                            options={assignOptions}
+                            onChange={(name) => {
+                              if (name === CREATE_NEW_LEDGER_LABEL) openCreateLedger(g)
+                              else handleGroupAssign(g, name)
                             }}
-                            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-brand-500 focus:outline-none"
-                            aria-label="Assign ledger to all entries in this group"
-                          >
-                            {!ledgers.some((l) => l.ledger_name === g.suggested_ledger) && (
-                              <option value={g.suggested_ledger}>{g.suggested_ledger}</option>
-                            )}
-                            {ledgers.map((l) => (
-                              <option key={l.id} value={l.ledger_name}>{l.ledger_name}</option>
-                            ))}
-                            <option value={CREATE_NEW_LEDGER}>+ Create new ledger &amp; assign all…</option>
-                          </select>
+                            ariaLabel="Assign ledger to all entries in this group"
+                            emptyLabel={g.suggested_ledger || 'Search ledger…'}
+                            placeholder="Search ledger…"
+                            className="min-w-[13rem]"
+                          />
                         </td>
                       </tr>
                       {expanded && (
@@ -757,6 +895,7 @@ export default function Transactions() {
               </tbody>
             </table>
           </div>
+        </div>
         </div>
       )}
 
@@ -836,10 +975,10 @@ export default function Transactions() {
                         </select>
                       </td>
                       <td className="text-slate-600">
-                        {t.bank_name || t.account_number ? (
+                        {t.bank_ledger || t.bank_name || t.account_number ? (
                           <div>
-                            <div className="font-medium text-slate-800">{t.bank_name || '—'}</div>
-                            {t.account_number && (
+                            <div className="font-medium text-slate-800">{t.bank_ledger || t.bank_name || '—'}</div>
+                            {t.account_number && !(t.bank_ledger || '').includes(t.account_number) && (
                               <div className="text-xs text-slate-400">A/c {t.account_number}</div>
                             )}
                           </div>
