@@ -32,4 +32,6 @@ async def lifespan(app: FastAPI):
     yield
 
     # --- Shutdown ---
+    from app.integrations.tally.connection import aclose_clients
+    await aclose_clients()
     logger.info("TallyBridge engine shutting down.")

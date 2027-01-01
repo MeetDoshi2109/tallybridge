@@ -260,6 +260,9 @@ async def import_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
 
     batch_id = str(uuid.uuid4())
     errors: list[str] = []
+    # Per-voucher outcome, so a client pushing several vouchers in one request can
+    # still mark each row's status exactly (not just an aggregate count).
+    results: list[dict] = []
 
     if not dry_run and vouchers:
         # Collect the ledgers referenced by the batch so any missing ledger
@@ -324,6 +327,7 @@ async def import_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
                 label = v.voucher_number or v.narration or v.id
                 errors.append(f"{label}: {detail}")
             v.import_batch_id = batch_id
+            results.append({"voucher_id": v.id, "status": v.import_status})
             db.add(ImportLog(voucher_id=v.id, tally_response=str(response), import_status=v.import_status))
 
         if company_warning:
@@ -355,6 +359,7 @@ async def import_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
         "imported_count": imported,
         "failed_count": failed,
         "errors": errors,
+        "results": results,
     })
 
 

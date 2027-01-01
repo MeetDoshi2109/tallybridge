@@ -115,6 +115,20 @@ export default function Import() {
     }
   }
 
+  // Reflect a started job immediately: the backend flips the file to PROCESSING
+  // as soon as the request is accepted, but the list only re-renders on its next
+  // refetch. Updating the cache optimistically stops the row showing its old
+  // status (e.g. "Password required") until the poll catches up.
+  const markFileProcessing = (fileId: string) => {
+    queryClient.setQueryData<UploadedFile[]>(['files', activeCompany?.id], (prev) =>
+      prev?.map((f) =>
+        f.file_id === fileId
+          ? { ...f, status: 'PROCESSING', progress: 0, stage: 'Queued', error_message: null }
+          : f
+      )
+    )
+  }
+
   const handleReprocess = async (file: UploadedFile) => {
     if (file.status === 'PASSWORD_REQUIRED') {
       openPasswordPrompt(file)
@@ -122,6 +136,7 @@ export default function Import() {
     }
     try {
       await filesService.process(file.file_id, { ocr_enabled: file.file_type === 'PDF' })
+      markFileProcessing(file.file_id)
       toast.success('Re-extraction started')
       queryClient.invalidateQueries({ queryKey: ['files'] })
       queryClient.invalidateQueries({ queryKey: ['transactions'] })
@@ -145,6 +160,9 @@ export default function Import() {
       // The password is passed straight through to the unlock request and is not
       // retained anywhere in this component.
       await filesService.process(current.fileId, { ocr_enabled: current.ocrEnabled, password })
+      // Flip the row out of "Password required" straight away instead of waiting
+      // for the next list poll to notice the status changed on the server.
+      markFileProcessing(current.fileId)
       toast.success(`${current.filename} unlocked and queued for extraction.`)
       setPasswordQueue((q) => q.slice(1))
       queryClient.invalidateQueries({ queryKey: ['files'] })

@@ -82,6 +82,7 @@ export const vouchersService = {
           imported_count: number
           failed_count: number
           errors?: string[]
+          results?: { voucher_id: string; status: string }[]
         }>
       >(
         '/tally/import',

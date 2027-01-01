@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, Fragment } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, X, Trash2, Search, FilePlus2, Sparkles, Download, Eye, EyeOff, Layers, List, Zap, ChevronDown, FileText, FileSpreadsheet, FileJson, Loader2, Info, RefreshCw } from 'lucide-react'
 import toast from 'react-hot-toast'
@@ -77,6 +77,7 @@ export default function Transactions() {
   const [creating, setCreating] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [fileFilter, setFileFilter] = useState<string>('ALL')
+  const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
 
   const { data: transactions = [], isLoading } = useQuery({
     queryKey: ['transactions', activeCompany?.id],
@@ -150,6 +151,22 @@ export default function Transactions() {
     })
     return c
   }, [transactions])
+
+  // Fast lookup so an expanded party group can list its underlying entries.
+  const txById = useMemo(() => {
+    const m = new Map<string, Transaction>()
+    transactions.forEach((t) => m.set(t.transaction_id, t))
+    return m
+  }, [transactions])
+
+  const toggleGroup = (name: string) => {
+    setExpandedGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
+      return next
+    })
+  }
 
   const allSelected = filtered.length > 0 && filtered.every((t) => selected.has(t.transaction_id))
 
@@ -641,42 +658,102 @@ export default function Transactions() {
                     </td>
                   </tr>
                 )}
-                {!loadingGroups && groups.map((g) => (
-                  <tr key={g.group_name}>
-                    <td className="font-medium text-slate-800">{g.group_name}</td>
-                    <td>
-                      <span className="badge badge-blue">{g.count} txns</span>
-                    </td>
-                    <td>
-                      <span className={voucherBadge(g.voucher_type)}>{g.voucher_type}</span>
-                    </td>
-                    <td className="whitespace-nowrap text-right font-semibold tabular-nums text-rose-600">
-                      {g.total_debit !== '0.00' ? `₹${Number(g.total_debit).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
-                    </td>
-                    <td className="whitespace-nowrap text-right font-semibold tabular-nums text-emerald-600">
-                      {g.total_credit !== '0.00' ? `₹${Number(g.total_credit).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
-                    </td>
-                    <td>
-                      <select
-                        value={g.suggested_ledger}
-                        onChange={(e) => {
-                          if (e.target.value === CREATE_NEW_LEDGER) openCreateLedger(g)
-                          else handleGroupAssign(g, e.target.value)
-                        }}
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-brand-500 focus:outline-none"
-                        aria-label="Assign ledger to all entries in this group"
-                      >
-                        {!ledgers.some((l) => l.ledger_name === g.suggested_ledger) && (
-                          <option value={g.suggested_ledger}>{g.suggested_ledger}</option>
-                        )}
-                        {ledgers.map((l) => (
-                          <option key={l.id} value={l.ledger_name}>{l.ledger_name}</option>
-                        ))}
-                        <option value={CREATE_NEW_LEDGER}>+ Create new ledger &amp; assign all…</option>
-                      </select>
-                    </td>
-                  </tr>
-                ))}
+                {!loadingGroups && groups.map((g) => {
+                  const expanded = expandedGroups.has(g.group_name)
+                  const groupTxns = g.transaction_ids
+                    .map((id) => txById.get(id))
+                    .filter((t): t is Transaction => !!t)
+                  return (
+                    <Fragment key={g.group_name}>
+                      <tr>
+                        <td className="font-medium text-slate-800">
+                          <button
+                            type="button"
+                            onClick={() => toggleGroup(g.group_name)}
+                            className="flex items-center gap-2 text-left"
+                            aria-expanded={expanded}
+                            aria-label={`${expanded ? 'Hide' : 'Show'} entries in ${g.group_name}`}
+                          >
+                            <ChevronDown
+                              className={clsx(
+                                'h-4 w-4 shrink-0 text-slate-400 transition-transform',
+                                !expanded && '-rotate-90'
+                              )}
+                            />
+                            {g.group_name}
+                          </button>
+                        </td>
+                        <td>
+                          <span className="badge badge-blue">{g.count} txns</span>
+                        </td>
+                        <td>
+                          <span className={voucherBadge(g.voucher_type)}>{g.voucher_type}</span>
+                        </td>
+                        <td className="whitespace-nowrap text-right font-semibold tabular-nums text-rose-600">
+                          {g.total_debit !== '0.00' ? `₹${Number(g.total_debit).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
+                        </td>
+                        <td className="whitespace-nowrap text-right font-semibold tabular-nums text-emerald-600">
+                          {g.total_credit !== '0.00' ? `₹${Number(g.total_credit).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
+                        </td>
+                        <td>
+                          <select
+                            value={g.suggested_ledger}
+                            onChange={(e) => {
+                              if (e.target.value === CREATE_NEW_LEDGER) openCreateLedger(g)
+                              else handleGroupAssign(g, e.target.value)
+                            }}
+                            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-brand-500 focus:outline-none"
+                            aria-label="Assign ledger to all entries in this group"
+                          >
+                            {!ledgers.some((l) => l.ledger_name === g.suggested_ledger) && (
+                              <option value={g.suggested_ledger}>{g.suggested_ledger}</option>
+                            )}
+                            {ledgers.map((l) => (
+                              <option key={l.id} value={l.ledger_name}>{l.ledger_name}</option>
+                            ))}
+                            <option value={CREATE_NEW_LEDGER}>+ Create new ledger &amp; assign all…</option>
+                          </select>
+                        </td>
+                      </tr>
+                      {expanded && (
+                        <tr>
+                          <td colSpan={6} className="bg-slate-50/70 px-4 py-3">
+                            {groupTxns.length === 0 ? (
+                              <p className="text-xs text-slate-400">No entry details available for this group.</p>
+                            ) : (
+                              <table className="w-full text-xs">
+                                <thead>
+                                  <tr className="text-left text-slate-400">
+                                    <th className="py-1 pr-4 font-medium">Date</th>
+                                    <th className="py-1 pr-4 font-medium">Narration</th>
+                                    <th className="py-1 pr-4 text-right font-medium">Debit</th>
+                                    <th className="py-1 pr-4 text-right font-medium">Credit</th>
+                                    <th className="py-1 font-medium">Current ledger</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {groupTxns.map((t) => (
+                                    <tr key={t.transaction_id} className="border-t border-slate-200/70">
+                                      <td className="whitespace-nowrap py-1.5 pr-4 text-slate-600">{t.transaction_date}</td>
+                                      <td className="py-1.5 pr-4 text-slate-700">{t.narration_cleaned || t.narration}</td>
+                                      <td className="whitespace-nowrap py-1.5 pr-4 text-right tabular-nums text-rose-600">
+                                        {Number(t.debit_amount) ? `₹${Number(t.debit_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
+                                      </td>
+                                      <td className="whitespace-nowrap py-1.5 pr-4 text-right tabular-nums text-emerald-600">
+                                        {Number(t.credit_amount) ? `₹${Number(t.credit_amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })}` : '—'}
+                                      </td>
+                                      <td className="py-1.5 text-slate-600">{t.approved_ledger || t.suggested_ledger || '—'}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            )}
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  )
+                })}
               </tbody>
             </table>
           </div>

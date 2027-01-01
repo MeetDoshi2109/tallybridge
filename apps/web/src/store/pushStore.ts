@@ -64,6 +64,11 @@ let cancelRequested = false
 // open. Kept outside React, like the run itself.
 let duplicateResolver: ((choice: DuplicateChoice) => void) | null = null
 
+// How many vouchers to send per push request. The backend still pushes each one
+// to Tally individually (so per-row status stays exact) — batching only removes
+// the repeated browser→engine round-trip and its per-request Tally pre-flight.
+const PUSH_BATCH_SIZE = 25
+
 const initialState: PushState = {
   phase: 'idle',
   total: 0,
@@ -80,9 +85,11 @@ const initialState: PushState = {
   pendingDuplicate: null,
 }
 
-function setVoucherStatus(companyId: string, voucherId: string, status: Voucher['import_status']) {
+function setVoucherStatuses(companyId: string, updates: { voucherId: string; status: Voucher['import_status'] }[]) {
+  if (updates.length === 0) return
+  const byId = new Map(updates.map((u) => [u.voucherId, u.status]))
   queryClient.setQueryData<Voucher[]>(['vouchers', companyId], (old) =>
-    (old ?? []).map((v) => (v.voucher_id === voucherId ? { ...v, import_status: status } : v))
+    (old ?? []).map((v) => (byId.has(v.voucher_id) ? { ...v, import_status: byId.get(v.voucher_id)! } : v))
   )
 }
 
@@ -205,19 +212,33 @@ export const usePushStore = create<PushStore>((set, get) => ({
         // dupPolicy === 'make' falls through and pushes this entry.
       }
 
+      // Push the voucher together with the next look-ahead batch in a single
+      // request. The backend still sends each voucher to Tally individually and
+      // returns a per-voucher status, so every row's result stays exact — but we
+      // avoid one browser→engine round-trip (and its Tally pre-flight calls) per
+      // voucher, which is what made long pushes slow.
+      const batch = [voucherId]
+      for (let j = i + 1; j < voucherIds.length && batch.length < PUSH_BATCH_SIZE; j++) {
+        if (duplicateIds.has(voucherIds[j])) break // handled by the prompt logic above
+        batch.push(voucherIds[j])
+      }
+
       try {
-        // One voucher per request so each row's status is exact, and so the
-        // backend can skip anything it has already imported.
-        const res = await vouchersService.importToTally(companyId, [voucherId], tallyVersion, dryRun)
+        const res = await vouchersService.importToTally(companyId, batch, tallyVersion, dryRun)
         imported += res.imported_count
         failed   += res.failed_count
         skipped  += res.skipped_count ?? 0
         if (res.errors?.length) errors.push(...res.errors)
 
-        // Leave already-imported rows untouched; only update rows this request acted on.
-        if ((res.skipped_count ?? 0) === 0) {
-          setVoucherStatus(companyId, voucherId, res.failed_count > 0 ? 'FAILED' : 'IMPORTED')
-        }
+        // Apply each voucher's own result. Rows already imported before this run
+        // are filtered out server-side, so they are left untouched.
+        setVoucherStatuses(
+          companyId,
+          (res.results ?? []).map((r) => ({
+            voucherId: r.voucher_id,
+            status: r.status === 'IMPORTED' ? 'IMPORTED' : 'FAILED',
+          }))
+        )
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Could not reach Tally. Use Download XML instead.'
         set({ phase: 'error', done: i, imported, failed, skipped, dupSkipped, message, errors, pendingDuplicate: null })
@@ -226,6 +247,7 @@ export const usePushStore = create<PushStore>((set, get) => ({
         return
       }
 
+      i += batch.length - 1
       set({ phase: 'running', done: i + 1, imported, failed, skipped, dupSkipped })
     }
 
