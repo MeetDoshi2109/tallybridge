@@ -22,6 +22,7 @@ Everything installs for the current user only -- no administrator rights needed.
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import queue
@@ -36,6 +37,7 @@ import urllib.request
 from pathlib import Path
 
 APP_NAME = "TallyBridge"
+APP_VERSION = "1.0.0"
 PORT = 8765
 HEALTH_URL = f"http://127.0.0.1:{PORT}/api/v1/health"
 
@@ -216,6 +218,64 @@ def resolve_code_source(bundled: Path, log, allow_github: bool) -> Path:
     return bundled
 
 
+def fetch_commit_info(log) -> dict | None:
+    """
+    Ask the GitHub API which commit is currently the head of the branch.
+
+    The tarball download carries no commit id, so this is how the installed
+    build knows exactly which version it is. Returns ``None`` when GitHub cannot
+    be reached (the caller then records the install as "bundled").
+    """
+    owner, name = _repo_parts()
+    url = f"https://api.github.com/repos/{owner}/{name}/commits/{REPO_BRANCH}"
+    try:
+        req = urllib.request.Request(
+            url,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": f"{APP_NAME}-Setup"},
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            payload = json.load(resp)
+    except Exception as exc:  # noqa: BLE001
+        log(f"Could not determine the exact version from GitHub: {exc}")
+        return None
+
+    sha = payload.get("sha")
+    if not sha:
+        return None
+    commit = payload.get("commit") or {}
+    lines = (commit.get("message") or "").strip().splitlines()
+    return {
+        "commit": sha,
+        "commit_date": (commit.get("committer") or {}).get("date"),
+        "commit_message": lines[0][:200] if lines else None,
+    }
+
+
+def write_build_info(install_dir: Path, commit_info: dict | None, log) -> None:
+    """
+    Record the installed build next to the app so the UI can show its version.
+
+    Written outside ``engine/`` so it is not overwritten by the engine copy
+    during the next update.
+    """
+    data = {
+        "version": APP_VERSION,
+        "repo": "/".join(_repo_parts()),
+        "branch": REPO_BRANCH,
+        "source": "github" if commit_info else "bundled",
+        "installed_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    }
+    if commit_info:
+        data.update(commit_info)
+        data["commit_short"] = commit_info["commit"][:7]
+    try:
+        with open(install_dir / "build-info.json", "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2)
+        log(f"Recorded installed build: {data.get('commit_short') or data['source']}")
+    except Exception as exc:  # noqa: BLE001
+        log(f"Could not record the build info: {exc}")
+
+
 # --------------------------------------------------------------------------- python discovery
 
 def _python_version(cmd: list) -> tuple | None:
@@ -379,6 +439,9 @@ def install(install_dir: Path, log, progress, status, allow_github: bool = True,
     mark(1)
     progress(12)
     code_src = resolve_code_source(bundled, log, allow_github)
+    # Remember exactly which commit we are installing (only meaningful when the
+    # code came from GitHub; a bundled install has no known commit).
+    commit_info = fetch_commit_info(log) if code_src != bundled else None
 
     status("Copying application files...")
     mark(2)
@@ -485,6 +548,9 @@ def install(install_dir: Path, log, progress, status, allow_github: bool = True,
             details=(check.stderr or check.stdout or "").strip(),
         )
     log("All components verified successfully.")
+
+    # Record which build is now installed so the app can show its version.
+    write_build_info(install_dir, commit_info, log)
 
     # 6. Shortcuts ----------------------------------------------------------
     status("Creating shortcuts...")

@@ -5,6 +5,8 @@ from sqlalchemy import select, func
 
 from app.config import settings
 from app.api.dependencies import get_db
+from app.core.build_info import load_build_info
+from app.core.updater import check_for_update
 from app.database.models import UploadedFile, Transaction, Voucher, Ledger, LedgerMapping
 
 router = APIRouter(tags=["health"])
@@ -56,14 +58,28 @@ async def health(company_id: str | None = None, db: AsyncSession = Depends(get_d
         "total_rules": (await db.execute(rules_stmt)).scalar() or 0,
     }
 
+    build = load_build_info()
+
     return {
         "success": True,
         "data": {
             "status": "ok",
-            "version": "1.0.0",
+            "version": build["version"],
+            "build": build,
             "port": settings.engine_port,
             "stats": stats,
         },
+        "error": None,
+        "request_id": str(uuid.uuid4()),
+    }
+
+
+@router.get("/updates/check")
+async def updates_check():
+    """Compare the installed build with the latest commit on GitHub."""
+    return {
+        "success": True,
+        "data": await check_for_update(),
         "error": None,
         "request_id": str(uuid.uuid4()),
     }

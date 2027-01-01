@@ -1,16 +1,21 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Building2, Plus, Trash2, Database, PlugZap, Settings2, Loader2, CheckCircle2, AlertCircle, ExternalLink } from 'lucide-react'
+import { Building2, Plus, Trash2, Database, PlugZap, Settings2, Loader2, CheckCircle2, AlertCircle, ExternalLink, GitCommit, RefreshCw, Download } from 'lucide-react'
 import toast from 'react-hot-toast'
 import { api } from '../../services/api'
 import { companiesService } from '../../services/companies'
 import { useAppStore } from '../../store/appStore'
 import { PageHeader, SectionCard } from '../../components/ui'
+import { useEngineStatus } from '../../hooks/useEngineStatus'
+import { useUpdateCheck } from '../../hooks/useUpdateCheck'
 import type { TallyVersion } from '../../types'
 
 export default function Settings() {
   const queryClient = useQueryClient()
   const { activeCompany, setActiveCompany } = useAppStore()
+
+  const { build } = useEngineStatus(activeCompany?.id)
+  const updateCheck = useUpdateCheck()
 
   const [newCompanyName, setNewCompanyName] = useState('')
   const [newTallyVersion, setNewTallyVersion] = useState<TallyVersion>('PRIME')
@@ -307,6 +312,110 @@ export default function Settings() {
           {backupMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Database className="h-4 w-4" />}
           {backupMutation.isPending ? 'Creating backup…' : 'Create Database Backup'}
         </button>
+      </SectionCard>
+
+      {/* About & Updates — shows which GitHub push is installed and if a newer one exists */}
+      <SectionCard
+        icon={GitCommit}
+        title="About & Updates"
+        description="Which GitHub push is installed, and whether a newer build is available."
+        actions={
+          <button
+            onClick={() => updateCheck.refetch()}
+            disabled={updateCheck.isFetching}
+            className="btn-secondary btn-sm"
+          >
+            {updateCheck.isFetching ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+            Check for updates
+          </button>
+        }
+      >
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
+          <div>
+            <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400">Version</dt>
+            <dd className="mt-0.5 text-sm font-medium text-slate-800">v{build?.version ?? '—'}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400">Installed commit</dt>
+            <dd className="mt-0.5 break-all font-mono text-sm text-slate-800">{build?.commit ?? 'unknown'}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400">Branch</dt>
+            <dd className="mt-0.5 text-sm font-medium text-slate-800">{build?.branch ?? '—'}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400">Commit date</dt>
+            <dd className="mt-0.5 text-sm font-medium text-slate-800">
+              {build?.commit_date ? new Date(build.commit_date).toLocaleString() : '—'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400">Build source</dt>
+            <dd className="mt-0.5 text-sm font-medium capitalize text-slate-800">{build?.source ?? '—'}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-semibold uppercase tracking-wider text-slate-400">Installed at</dt>
+            <dd className="mt-0.5 text-sm font-medium text-slate-800">
+              {build?.installed_at ? new Date(build.installed_at).toLocaleString() : '—'}
+            </dd>
+          </div>
+        </dl>
+
+        {updateCheck.data && (
+          <div className="mt-5">
+            {updateCheck.data.update_available === true ? (
+              <div className="rounded-xl border border-brand-200 bg-brand-50/70 p-4">
+                <div className="flex items-start gap-2.5">
+                  <Download className="mt-0.5 h-4 w-4 shrink-0 text-brand-600" />
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-brand-800">A newer build is available</p>
+                    <p className="mt-0.5 text-xs text-brand-700">
+                      Latest on <span className="font-medium">{updateCheck.data.branch}</span>:{' '}
+                      <span className="font-mono">{updateCheck.data.latest?.commit_short}</span>
+                      {updateCheck.data.latest?.commit_date
+                        ? ` · ${new Date(updateCheck.data.latest.commit_date).toLocaleString()}`
+                        : ''}
+                    </p>
+                    {updateCheck.data.latest?.commit_message && (
+                      <p className="mt-1 truncate text-xs text-brand-700/80">{updateCheck.data.latest.commit_message}</p>
+                    )}
+                    <p className="mt-2 text-xs text-brand-700">
+                      Run <span className="font-medium">TallyBridge-Setup.exe</span> to update — your companies,
+                      database and uploads are kept intact.
+                    </p>
+                    {build?.repo && (
+                      <a
+                        href={`https://github.com/${build.repo}/commits/${updateCheck.data.branch}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline"
+                      >
+                        View changes on GitHub
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : updateCheck.data.update_available === false ? (
+              <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-xs font-medium text-emerald-700">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>
+                  You're on the latest build
+                  {updateCheck.data.latest?.commit_short ? ` (${updateCheck.data.latest.commit_short})` : ''}.
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs font-medium text-amber-700">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{updateCheck.data.message || 'Could not check for updates right now.'}</span>
+              </div>
+            )}
+            <p className="mt-2 text-[11px] text-slate-400">
+              Last checked {new Date(updateCheck.data.checked_at).toLocaleTimeString()} · auto-checks every 30 minutes.
+            </p>
+          </div>
+        )}
       </SectionCard>
     </div>
   )

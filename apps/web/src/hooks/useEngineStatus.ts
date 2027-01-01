@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../services/api'
-import type { ApiResponse, DashboardStats } from '../types'
+import type { ApiResponse, BuildInfo, DashboardStats } from '../types'
 
 interface HealthPayload {
   status: string
   version: string
+  build: BuildInfo
   port: number
   stats: DashboardStats
 }
@@ -30,5 +31,5 @@ export function useEngineStatus(companyId?: string) {
     ? 'running'
     : 'starting'
 
-  return { status, stats: data?.stats, version: data?.version }
+  return { status, stats: data?.stats, version: data?.version, build: data?.build }
 }

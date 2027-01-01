@@ -20,6 +20,37 @@ export interface ApiResponse<T> {
   request_id: string | null
 }
 
+export interface BuildInfo {
+  version: string
+  commit: string | null
+  commit_short: string | null
+  commit_date: string | null
+  commit_message?: string | null
+  branch: string | null
+  repo?: string | null
+  source: string
+  installed_at: string | null
+}
+
+export interface LatestCommit {
+  commit: string | null
+  commit_short: string | null
+  commit_date: string | null
+  commit_message: string | null
+  url: string | null
+}
+
+export interface UpdateCheck {
+  installed: BuildInfo
+  repo: string
+  branch: string
+  latest: LatestCommit | null
+  update_available: boolean | null
+  reachable: boolean
+  checked_at: string
+  message: string
+}
+
 export interface DashboardStats {
   total_files: number
   total_transactions: number

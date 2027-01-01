@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     cloud_api_url: str = ""
     cloud_api_key: str = ""
 
+    # Software updates — the GitHub repository the app checks against
+    github_repo: str = "MeetDoshi2109/tallybridge"
+    github_branch: str = "main"
+
     class Config:
         env_file = ".env"
         env_file_encoding = "utf-8"

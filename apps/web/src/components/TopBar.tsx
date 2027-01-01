@@ -1,9 +1,10 @@
 import { useEffect } from 'react'
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Building2, Menu, ChevronDown } from 'lucide-react'
+import { Building2, Menu, ChevronDown, GitCommit, Download } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useEngineStatus } from '../hooks/useEngineStatus'
+import { useUpdateCheck } from '../hooks/useUpdateCheck'
 import { companiesService } from '../services/companies'
 import { useAppStore } from '../store/appStore'
 
@@ -23,7 +24,8 @@ const PAGE_TITLES: Record<string, string> = {
 export default function TopBar() {
   const location = useLocation()
   const { activeCompany, setActiveCompany, setSidebarOpen } = useAppStore()
-  const { status } = useEngineStatus(activeCompany?.id)
+  const { status, build } = useEngineStatus(activeCompany?.id)
+  const { data: updateCheck } = useUpdateCheck()
 
   const { data: companies = [] } = useQuery({
     queryKey: ['companies'],
@@ -57,6 +59,39 @@ export default function TopBar() {
       </div>
 
       <div className="flex items-center gap-2.5 sm:gap-3">
+        {/* Build / commit id — confirms which GitHub push is deployed. */}
+        {build?.commit_short && (
+          <Link
+            to="/settings"
+            title={
+              build.commit
+                ? `Installed commit ${build.commit}${build.commit_date ? ` · ${new Date(build.commit_date).toLocaleString()}` : ''} · ${build.source}`
+                : `Installed build ${build.version}`
+            }
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/80 px-2.5 text-[11px] font-semibold text-slate-600 transition-colors hover:border-slate-300 hover:bg-white hover:text-slate-900"
+          >
+            <GitCommit className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <span className="hidden md:inline">v{build.version}</span>
+            <span className="font-mono">{build.commit_short}</span>
+          </Link>
+        )}
+
+        {/* Update badge — shown only when GitHub has a newer push than this build. */}
+        {updateCheck?.update_available && (
+          <Link
+            to="/settings"
+            title={
+              updateCheck.latest?.commit_message
+                ? `New build available: ${updateCheck.latest.commit_message}`
+                : 'A newer build is available'
+            }
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-brand-600 px-3 text-[11px] font-semibold text-white shadow-sm transition-colors hover:bg-brand-700"
+          >
+            <Download className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">Update available</span>
+          </Link>
+        )}
+
         {/* Active company switcher pill */}
         <div className="relative flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/80 pl-3 pr-8 transition-colors hover:border-slate-300 hover:bg-white focus-within:border-brand-500 focus-within:bg-white focus-within:ring-4 focus-within:ring-brand-500/10">
           <Building2 className="h-4 w-4 shrink-0 text-brand-600" />
