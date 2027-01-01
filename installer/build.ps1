@@ -49,9 +49,9 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # 4. Build the web frontend
-# The built frontend is not stored in the repository, so it must be built here
-# and bundled into the installer. Otherwise an update would install the stale
-# UI that was baked into the installer at packaging time.
+# Rebuilt here so the copy committed under apps/web/dist (and bundled into the
+# installer) is always current. Committing it lets an already-installed app pick
+# up UI changes on update instead of being stuck on the UI baked into the .exe.
 Write-Step "Building the web frontend"
 $WebDir = Join-Path $Repo "apps\web"
 $Npm = (Get-Command npm.cmd -ErrorAction SilentlyContinue).Source

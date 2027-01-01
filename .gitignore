@@ -63,3 +63,10 @@ engine/temp/
 # Distribution / packaging
 *.egg
 MANIFEST
+
+# The built web frontend is committed on purpose: the installer/updater pulls
+# the app from GitHub, so shipping apps/web/dist lets an already-installed app
+# pick up UI changes on update instead of being stuck on the UI baked into the
+# .exe (see installer/install.py). Everything else under dist/ stays ignored.
+!apps/web/dist/
+!apps/web/dist/**

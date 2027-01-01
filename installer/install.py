@@ -453,8 +453,9 @@ def install(install_dir: Path, log, progress, status, allow_github: bool = True,
     engine_dst = install_dir / "engine"
     copy_tree(code_src / "engine", engine_dst, log)
 
-    # The built web frontend is not stored in the repository, so it always comes
-    # from this installer's own build (produced from the same commit).
+    # Prefer the frontend that ships with the downloaded source (it is committed
+    # under apps/web/dist so an update can deliver UI changes); fall back to the
+    # copy built into this installer when the download is unavailable.
     dist_src = code_src / "apps" / "web" / "dist"
     if not dist_src.exists():
         dist_src = bundled / "apps" / "web" / "dist"
