@@ -5,6 +5,17 @@ import { vouchersService, Voucher } from '../services/vouchers'
 
 export type PushPhase = 'idle' | 'running' | 'done' | 'error' | 'cancelled'
 
+/** How the user answered the "this entry already exists" pop-up. */
+export type DuplicateChoice = 'make' | 'skip' | 'makeAll' | 'skipAll' | 'cancelAll'
+
+export interface PendingDuplicate {
+  voucherId: string
+  /** Human-readable description of the matching Tally entry (date · amount · party). */
+  detail: string
+  /** How many of this run's vouchers are duplicates in total. */
+  totalDuplicates: number
+}
+
 interface PushState {
   phase: PushPhase
   total: number
@@ -12,12 +23,16 @@ interface PushState {
   imported: number
   failed: number
   skipped: number
+  /** Duplicates the user chose to skip (a subset of `skipped`). */
+  dupSkipped: number
   dryRun: boolean
   startedAt: number
   message: string
   errors: string[]
   /** Voucher ids targeted by the current / most recent run (used by Revert). */
   runIds: string[]
+  /** Set while the push is paused waiting for the user to answer a duplicate prompt. */
+  pendingDuplicate: PendingDuplicate | null
 }
 
 interface StartOptions {
@@ -36,6 +51,7 @@ interface RevertOptions {
 interface PushStore extends PushState {
   startPush: (opts: StartOptions) => Promise<void>
   cancelPush: () => void
+  resolveDuplicate: (choice: DuplicateChoice) => void
   revert: (opts: RevertOptions) => Promise<void>
   dismiss: () => void
 }
@@ -44,6 +60,10 @@ interface PushStore extends PushState {
 // Note: the flag is intentionally NOT persisted — a browser refresh starts clean.
 let cancelRequested = false
 
+// Resolver for the promise the push loop is awaiting while a duplicate prompt is
+// open. Kept outside React, like the run itself.
+let duplicateResolver: ((choice: DuplicateChoice) => void) | null = null
+
 const initialState: PushState = {
   phase: 'idle',
   total: 0,
@@ -51,11 +71,13 @@ const initialState: PushState = {
   imported: 0,
   failed: 0,
   skipped: 0,
+  dupSkipped: 0,
   dryRun: false,
   startedAt: 0,
   message: '',
   errors: [],
   runIds: [],
+  pendingDuplicate: null,
 }
 
 function setVoucherStatus(companyId: string, voucherId: string, status: Voucher['import_status']) {
@@ -77,6 +99,11 @@ function refreshAll() {
  * visible) while the user switches tabs. Combined with the backend skipping
  * already-imported vouchers, this means a resumed push can never create a
  * duplicate entry in Tally.
+ *
+ * Before pushing, the backend is asked which vouchers already exist in Tally
+ * (same date, same party, same amount). When one is about to be pushed the run
+ * pauses and waits for the user to choose: make the duplicate, skip it, skip
+ * all remaining duplicates, make all of them, or cancel the whole run.
  */
 export const usePushStore = create<PushStore>((set, get) => ({
   ...initialState,
@@ -92,27 +119,92 @@ export const usePushStore = create<PushStore>((set, get) => ({
       imported: 0,
       failed: 0,
       skipped: 0,
+      dupSkipped: 0,
       dryRun,
       startedAt,
       message: '',
       errors: [],
       runIds: [...voucherIds],
+      pendingDuplicate: null,
     })
+
+    // Pre-flight: which of these already exist in Tally? Best-effort — if the
+    // check can't run (Tally down, export unsupported) we just push as before.
+    let duplicateIds = new Set<string>()
+    let duplicateDetails: Record<string, string> = {}
+    if (!dryRun && voucherIds.length > 0) {
+      try {
+        const check = await vouchersService.checkDuplicates(companyId, voucherIds, tallyVersion)
+        if (check.checked) {
+          duplicateIds = new Set(check.duplicate_ids)
+          duplicateDetails = check.details ?? {}
+        }
+      } catch {
+        /* best-effort: proceed without duplicate warnings */
+      }
+    }
+    const totalDuplicates = duplicateIds.size
 
     let imported = 0
     let failed = 0
     let skipped = 0
+    let dupSkipped = 0
     const errors: string[] = []
+    // Whether to keep asking about duplicates, always make them, or always skip them.
+    let dupPolicy: 'ask' | 'make' | 'skip' = 'ask'
+
+    // Pause the loop until the user answers a duplicate pop-up.
+    const promptDuplicate = (voucherId: string) =>
+      new Promise<DuplicateChoice>((resolve) => {
+        duplicateResolver = resolve
+        set({
+          pendingDuplicate: {
+            voucherId,
+            detail: duplicateDetails[voucherId] ?? '',
+            totalDuplicates,
+          },
+        })
+      })
 
     for (let i = 0; i < voucherIds.length; i++) {
       if (cancelRequested) {
-        set({ phase: 'cancelled', done: i, imported, failed, skipped, errors })
+        set({ phase: 'cancelled', done: i, imported, failed, skipped, dupSkipped, errors, pendingDuplicate: null })
         toast(`Push cancelled — ${i} of ${total} processed. Anything already imported is kept.`)
         refreshAll()
         return
       }
 
       const voucherId = voucherIds[i]
+
+      if (duplicateIds.has(voucherId)) {
+        if (dupPolicy === 'skip') {
+          skipped += 1
+          dupSkipped += 1
+          set({ phase: 'running', done: i + 1, imported, failed, skipped, dupSkipped })
+          continue
+        }
+        if (dupPolicy === 'ask') {
+          const choice = await promptDuplicate(voucherId)
+          if (choice === 'cancelAll') {
+            cancelRequested = false
+            set({ phase: 'cancelled', done: i, imported, failed, skipped, dupSkipped, errors, pendingDuplicate: null })
+            toast(`Push cancelled — ${i} of ${total} processed. Anything already imported is kept.`)
+            refreshAll()
+            return
+          }
+          if (choice === 'skip' || choice === 'skipAll') {
+            if (choice === 'skipAll') dupPolicy = 'skip'
+            skipped += 1
+            dupSkipped += 1
+            set({ phase: 'running', done: i + 1, imported, failed, skipped, dupSkipped })
+            continue
+          }
+          if (choice === 'makeAll') dupPolicy = 'make'
+          // 'make' falls through and pushes this entry.
+        }
+        // dupPolicy === 'make' falls through and pushes this entry.
+      }
+
       try {
         // One voucher per request so each row's status is exact, and so the
         // backend can skip anything it has already imported.
@@ -128,34 +220,50 @@ export const usePushStore = create<PushStore>((set, get) => ({
         }
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Could not reach Tally. Use Download XML instead.'
-        set({ phase: 'error', done: i, imported, failed, skipped, message, errors })
+        set({ phase: 'error', done: i, imported, failed, skipped, dupSkipped, message, errors, pendingDuplicate: null })
         toast.error(message)
         refreshAll()
         return
       }
 
-      set({ phase: 'running', done: i + 1, imported, failed, skipped })
+      set({ phase: 'running', done: i + 1, imported, failed, skipped, dupSkipped })
     }
 
-    set({ phase: 'done', done: total, imported, failed, skipped, errors })
+    set({ phase: 'done', done: total, imported, failed, skipped, dupSkipped, errors })
+    const dupTail = dupSkipped > 0 ? `, ${dupSkipped} skipped as duplicates` : ''
     if (!dryRun && (failed > 0 || errors.length > 0)) {
       const reason = errors.length > 0 ? errors[0] : 'Tally rejected one or more vouchers.'
-      toast.error(`Import finished: ${imported} imported, ${failed} failed. ${reason}`, { duration: 8000 })
+      toast.error(`Import finished: ${imported} imported, ${failed} failed${dupTail}. ${reason}`, { duration: 8000 })
     } else if (skipped > 0 && imported === 0 && failed === 0) {
-      toast.success(`Nothing new to push — ${skipped} voucher(s) were already imported.`)
+      toast.success(`Nothing new to push — ${skipped} voucher(s) were already imported or skipped as duplicates.`)
     } else {
-      const tail = skipped > 0 ? `, ${skipped} already imported` : ''
+      const tail = skipped > 0 ? `, ${skipped} skipped` : ''
       toast.success(
         dryRun
           ? `Dry run OK: ${total} voucher(s) validated for Tally`
-          : `Import complete: ${imported} imported, ${failed} failed${tail}`
+          : `Import complete: ${imported} imported, ${failed} failed${tail}${dupTail}`
       )
     }
     refreshAll()
   },
 
   cancelPush() {
-    if (get().phase === 'running') cancelRequested = true
+    if (get().phase !== 'running') return
+    cancelRequested = true
+    // If the run is paused on a duplicate prompt, unblock it as a cancel.
+    if (duplicateResolver) {
+      const resolve = duplicateResolver
+      duplicateResolver = null
+      set({ pendingDuplicate: null })
+      resolve('cancelAll')
+    }
+  },
+
+  resolveDuplicate(choice) {
+    const resolve = duplicateResolver
+    duplicateResolver = null
+    set({ pendingDuplicate: null })
+    resolve?.(choice)
   },
 
   async revert({ companyId, tallyVersion, voucherIds }) {
