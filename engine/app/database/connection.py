@@ -1,6 +1,7 @@
 """
 SQLAlchemy async engine and session factory for SQLite.
 """
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
 from app.config import settings
@@ -13,6 +14,21 @@ engine = create_async_engine(
     connect_args={"check_same_thread": False},
     echo=settings.debug,
 )
+
+
+@event.listens_for(engine.sync_engine, "connect")
+def _set_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
+    """SQLite defaults (rollback journal, no busy timeout) make a second writer
+    fail instantly with "database is locked" -- which is what happened when a
+    background import overlapped a request. WAL lets reads run alongside the
+    writer and busy_timeout makes writers wait their turn instead of erroring."""
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.execute("PRAGMA synchronous=NORMAL")
+    finally:
+        cursor.close()
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,

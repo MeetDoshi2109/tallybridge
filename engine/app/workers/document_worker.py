@@ -15,6 +15,7 @@ the job and the file record, so a file can never be left stuck in PROCESSING
 import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app.database.connection import AsyncSessionLocal
 from app.database.models import UploadedFile, ProcessingJob, Transaction, Ledger, LedgerMapping
@@ -185,8 +186,18 @@ async def _run(job_id: str, opts: dict, db: AsyncSession) -> None:
         r[0]
         for r in (await db.execute(select(Ledger.ledger_name).where(Ledger.company_id == file_record.company_id))).all()
     }
+    saved = 0
     for data in new_rows:
-        db.add(Transaction(**data))
+        # Insert idempotently: a row that slipped past dedup (for example a
+        # previous job for the same file that committed a moment ago) is simply
+        # skipped here instead of aborting the whole import with a UNIQUE
+        # constraint error on transactions.idempotency_key.
+        result = await db.execute(
+            sqlite_insert(Transaction)
+            .values(**data)
+            .on_conflict_do_nothing(index_elements=["idempotency_key"])
+        )
+        saved += result.rowcount or 0
         led = data.get("suggested_ledger")
         if led and led not in existing_ledgers:
             db.add(Ledger(company_id=file_record.company_id, ledger_name=led, parent_group=get_parent_group(led)))
@@ -195,7 +206,7 @@ async def _run(job_id: str, opts: dict, db: AsyncSession) -> None:
     file_record.status = "PROCESSED"
     await db.commit()
     await _set_job_status(db, job_id, "DONE", progress=100, stage="Complete")
-    logger.info("Job %s complete — %d transactions saved", job_id, len(new_rows))
+    logger.info("Job %s complete — %d transactions saved", job_id, saved)
 
 
 async def _set_job_status(

@@ -257,6 +257,23 @@ async def process_file(
     if decrypted is not None:
         opts["decrypted_bytes"] = decrypted
 
+    # If a job for this file is already queued or running, return it instead of
+    # starting a second one. Two overlapping jobs race on the same rows and can
+    # trip the unique index on transactions.idempotency_key.
+    active_job = (
+        await db.execute(
+            select(ProcessingJob)
+            .where(
+                ProcessingJob.file_id == file_id,
+                ProcessingJob.status.in_(("QUEUED", "RUNNING")),
+            )
+            .order_by(ProcessingJob.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if active_job:
+        return _ok({"job_id": active_job.id, "status": active_job.status})
+
     record.status = "PROCESSING"
     job = ProcessingJob(file_id=file_id, job_type="EXTRACT", status="QUEUED", progress=0, current_stage="Queued")
     db.add(job)

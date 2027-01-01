@@ -24,7 +24,9 @@ httpx>=0.27.0
 pdfplumber==0.10.3
 PyPDF2==3.0.1
 pandas>=2.2.0
-openpyxl==3.1.2
+# pandas' Excel reader requires openpyxl>=3.1.5; with 3.1.2 every read_excel()
+# call raises and Excel imports silently yield zero transactions.
+openpyxl>=3.1.5
 xlrd==2.0.1
 # Password-protected XLSX/XLS (Office encryption) support
 msoffcrypto-tool>=5.0.0
