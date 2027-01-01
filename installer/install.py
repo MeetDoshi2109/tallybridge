@@ -211,16 +211,17 @@ def download_latest_source(log) -> Path | None:
         req = urllib.request.Request(url, headers={"User-Agent": f"{APP_NAME}-Setup"})
         with urllib.request.urlopen(req, timeout=60) as resp, open(archive, "wb") as fh:
             shutil.copyfileobj(resp, fh)
-        dest = tmp / "extracted"
-        dest.mkdir(parents=True, exist_ok=True)
+        # Extract next to the archive so removing the returned root's parent
+        # also removes ``source.tar.gz`` -- otherwise every install left a
+        # stray copy of the download behind in %TEMP%.
         with tarfile.open(archive, "r:gz") as tar:
-            _safe_extract(tar, dest)
+            _safe_extract(tar, tmp)
     except Exception as exc:  # noqa: BLE001
         log(f"Could not download the latest version: {exc}")
         shutil.rmtree(tmp, ignore_errors=True)
         return None
 
-    roots = [p for p in dest.iterdir() if p.is_dir()]
+    roots = [p for p in tmp.iterdir() if p.is_dir()]
     root = roots[0] if roots else None
     if root is None or not (root / "engine" / "app" / "main.py").exists():
         log("The downloaded package did not look like a TallyBridge release.")
@@ -229,16 +230,41 @@ def download_latest_source(log) -> Path | None:
     return root
 
 
-def resolve_code_source(bundled: Path, log, allow_github: bool) -> Path:
-    """Pick where the application code comes from: GitHub latest, else bundled."""
-    if allow_github:
+def resolve_code_source(bundled: Path, log, allow_github: bool,
+                        confirm_retry=None) -> Path:
+    """
+    Pick where the application code comes from: GitHub latest, else bundled.
+
+    The newest code is always preferred so the installed app carries the latest
+    bug fixes. When the download fails the user is asked to connect to the
+    internet and retry; only if they decline (or there is no dialog) does the
+    installer fall back to the copy bundled with this exe.
+    """
+    if not allow_github:
+        log("Using the version bundled with this installer.")
+        return bundled
+
+    while True:
         fetched = download_latest_source(log)
         if fetched is not None:
             log("Using the latest code from GitHub.")
             return fetched
-        log("Falling back to the version bundled with this installer.")
-    else:
-        log("Using the version bundled with this installer.")
+
+        log("Could not download the latest version from GitHub.")
+        if confirm_retry is None:
+            break
+        if not confirm_retry(
+            "Internet connection needed",
+            "TallyBridge needs to download the latest version, but it could not "
+            "reach the internet.\n\n"
+            "Please connect this PC to the internet and click Retry.\n\n"
+            "Choosing Cancel installs the (possibly older) version bundled with "
+            "this installer instead.",
+        ):
+            break
+        log("Retrying the download...")
+
+    log("Falling back to the version bundled with this installer.")
     return bundled
 
 
@@ -427,7 +453,7 @@ def create_shortcuts(install_dir: Path, venv_python: Path, icon: Path | None, lo
 # --------------------------------------------------------------------------- install steps
 
 def install(install_dir: Path, log, progress, status, allow_github: bool = True,
-            step=None) -> None:
+            step=None, confirm_retry=None) -> None:
     bundled = source_root()
 
     # Always work with an absolute path so shortcuts never end up relative.
@@ -462,7 +488,7 @@ def install(install_dir: Path, log, progress, status, allow_github: bool = True,
     status("Getting the latest version...")
     mark(1)
     progress(12)
-    code_src = resolve_code_source(bundled, log, allow_github)
+    code_src = resolve_code_source(bundled, log, allow_github, confirm_retry)
     # Remember exactly which commit we are installing (only meaningful when the
     # code came from GitHub; a bundled install has no known commit).
     commit_info = fetch_commit_info(log) if code_src != bundled else None
@@ -950,10 +976,29 @@ def build_gui(initial_dir: Path, allow_github: bool = True) -> None:
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_NAME, f"Could not start TallyBridge automatically.\n\n{exc}")
 
+    def confirm_retry(title: str, message: str) -> bool:
+        """Ask the user (on the UI thread) whether to retry a failed download.
+
+        The installer runs in a background thread, so the dialog is scheduled
+        with ``after`` and this thread waits for the answer.
+        """
+        answer = {"retry": False}
+        finished = threading.Event()
+
+        def ask() -> None:
+            try:
+                answer["retry"] = bool(messagebox.askretrycancel(title, message, parent=root))
+            finally:
+                finished.set()
+
+        root.after(0, ask)
+        finished.wait()
+        return answer["retry"]
+
     def worker() -> None:
         try:
             install(Path(install_dir.get()), log, progress, status,
-                    allow_github=allow_github, step=step)
+                    allow_github=allow_github, step=step, confirm_retry=confirm_retry)
         except FriendlyError as exc:
             messages.put(("error", (exc.title, exc.message, exc.details)))
         except Exception as exc:  # noqa: BLE001
