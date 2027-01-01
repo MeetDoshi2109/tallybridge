@@ -34,9 +34,10 @@ def vouchers_export_xml(company_name: str | None, from_date: str, to_date: str) 
     """
     Export the vouchers already present in Tally for a date range.
 
-    Used to warn the user before a push would create a duplicate entry. Only the
-    fields needed to fingerprint an entry (date, party ledger, amount) are asked
-    for, so the response stays small even for a busy company.
+    Used to warn the user before a push would create a duplicate entry. The
+    fingerprint an entry needs is its date, its ledger lines and its amount.
+    The ledger lines are requested (AllLedgerEntries) rather than PartyLedgerName
+    because Tally's <PARTYLEDGERNAME> is frequently blank in a Collection export.
     """
     company_var = f"<SVCURRENTCOMPANY>{_esc(company_name)}</SVCURRENTCOMPANY>" if company_name else ""
     return f"""<ENVELOPE>
@@ -62,6 +63,7 @@ def vouchers_export_xml(company_name: str | None, from_date: str, to_date: str) 
             <NATIVEMETHOD>VoucherTypeName</NATIVEMETHOD>
             <NATIVEMETHOD>Amount</NATIVEMETHOD>
             <NATIVEMETHOD>PartyLedgerName</NATIVEMETHOD>
+            <NATIVEMETHOD>AllLedgerEntries</NATIVEMETHOD>
           </COLLECTION>
         </TDLMESSAGE>
       </TDL>

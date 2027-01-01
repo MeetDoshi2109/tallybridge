@@ -114,7 +114,7 @@ export default function PushStatusBar() {
               (hasFailures
                 ? `${push.total - push.failed} of ${push.total} pushed · check the Tally column for failures.`
                 : push.skipped
-                  ? `Nothing new was pushed — ${push.skipped} voucher(s) were already in Tally.`
+                  ? `Nothing new was pushed — ${push.skipped} voucher(s) skipped${push.dupSkipped ? `, ${push.dupSkipped} of them duplicates` : ''}.`
                   : `All ${push.total} voucher(s) accepted by Tally.`)}
             {push.phase === 'cancelled' &&
               `${push.imported} imported so far · resume any time — already-imported vouchers are skipped.`}
