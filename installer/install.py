@@ -22,6 +22,7 @@ Everything installs for the current user only -- no administrator rights needed.
 """
 from __future__ import annotations
 
+import math
 import os
 import queue
 import shutil
@@ -341,15 +342,22 @@ def create_shortcuts(install_dir: Path, venv_python: Path, icon: Path | None, lo
 
 # --------------------------------------------------------------------------- install steps
 
-def install(install_dir: Path, log, progress, status, allow_github: bool = True) -> None:
+def install(install_dir: Path, log, progress, status, allow_github: bool = True,
+            step=None) -> None:
     bundled = source_root()
 
     # Always work with an absolute path so shortcuts never end up relative.
     install_dir = normalize_install_dir(str(install_dir))
     updating = is_installed(install_dir)
 
+    def mark(index: int) -> None:
+        """Tell the UI which setup stage is now running (for the step list)."""
+        if step:
+            step(index)
+
     # 1. Python -------------------------------------------------------------
     status("Checking for Python...")
+    mark(0)
     progress(5)
     log("Looking for a suitable Python installation...")
     py = find_python()
@@ -368,10 +376,12 @@ def install(install_dir: Path, log, progress, status, allow_github: bool = True)
 
     # 2. Fetch + copy application files ------------------------------------
     status("Getting the latest version...")
+    mark(1)
     progress(12)
     code_src = resolve_code_source(bundled, log, allow_github)
 
     status("Copying application files...")
+    mark(2)
     progress(20)
     log(f"{'Updating' if updating else 'Installing'} into: {install_dir}")
     if updating:
@@ -427,6 +437,7 @@ def install(install_dir: Path, log, progress, status, allow_github: bool = True)
 
     # 3. Virtual environment ------------------------------------------------
     status("Creating the virtual environment...")
+    mark(3)
     progress(35)
     venv_dir = engine_dst / "venv"
     venv_python = venv_dir / "Scripts" / "python.exe"
@@ -444,6 +455,7 @@ def install(install_dir: Path, log, progress, status, allow_github: bool = True)
 
     # 4. Dependencies -------------------------------------------------------
     status("Installing dependencies (a few minutes)...")
+    mark(4)
     progress(45)
     log("Installing dependencies -- this can take a few minutes...")
     run_streamed([venv_python, "-m", "pip", "install", "--upgrade", "pip", "wheel", "setuptools"], log)
@@ -459,6 +471,7 @@ def install(install_dir: Path, log, progress, status, allow_github: bool = True)
 
     # 5. Verify -------------------------------------------------------------
     status("Verifying the installation...")
+    mark(5)
     progress(80)
     log("Verifying that all components load correctly...")
     # Import the real application (not just its libraries) so that missing
@@ -475,6 +488,7 @@ def install(install_dir: Path, log, progress, status, allow_github: bool = True)
 
     # 6. Shortcuts ----------------------------------------------------------
     status("Creating shortcuts...")
+    mark(6)
     progress(90)
     create_shortcuts(install_dir, venv_python, icon_dst, log)
 
