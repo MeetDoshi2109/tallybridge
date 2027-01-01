@@ -78,6 +78,13 @@ def source_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def installer_dir() -> Path:
+    """The folder TallyBridge-Setup.exe was run from (usually Downloads)."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent
+
+
 def default_install_dir() -> Path:
     base = os.environ.get("LOCALAPPDATA") or str(Path.home())
     return Path(base) / "Programs" / APP_NAME
@@ -448,6 +455,13 @@ def create_shortcuts(install_dir: Path, venv_python: Path, icon: Path | None, lo
         start_menu = programs / APP_NAME
         if make_shortcut(start_menu / f"{APP_NAME}.lnk", target, args, install_dir, icon_value, log):
             log(f"Start Menu shortcut created: {start_menu / (APP_NAME + '.lnk')}")
+
+    # Also drop a shortcut next to the installer itself, so a shortcut is left
+    # in the folder it was run from (typically Downloads).
+    origin = installer_dir()
+    if origin != install_dir:
+        if make_shortcut(origin / f"{APP_NAME}.lnk", target, args, install_dir, icon_value, log):
+            log(f"Shortcut created next to the installer: {origin / (APP_NAME + '.lnk')}")
 
 
 # --------------------------------------------------------------------------- install steps
