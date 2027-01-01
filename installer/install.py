@@ -130,6 +130,30 @@ def server_is_up(timeout: float = 1.0) -> bool:
         return False
 
 
+def stop_running_server(log) -> None:
+    """
+    Stop a TallyBridge server that is already running.
+
+    The launcher keeps the previous server alive on the app port. If it is not
+    stopped, the copy opened after an update is still the *old* code (the
+    launcher only opens the browser once the port answers), and the running
+    process keeps its SQLite database locked -- which also breaks imports. So an
+    update must stop the previous instance before copying the new files.
+    """
+    log("Stopping any running TallyBridge so the update takes effect...")
+    script = (
+        "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.CommandLine -and $_.CommandLine -match 'launcher\\.py' } | "
+        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
+    )
+    powershell(script)
+    for _ in range(40):
+        if not server_is_up(timeout=0.3):
+            return
+        time.sleep(0.25)
+    log("Warning: a previous TallyBridge instance may still be running.")
+
+
 def copy_tree(src: Path, dst: Path, log) -> None:
     if not src.exists():
         return
@@ -449,6 +473,9 @@ def install(install_dir: Path, log, progress, status, allow_github: bool = True,
     log(f"{'Updating' if updating else 'Installing'} into: {install_dir}")
     if updating:
         log("Your database, settings and uploaded files are kept.")
+        # A previous instance must be stopped or the update would appear to do
+        # nothing: the launcher would just reopen the still-running old server.
+        stop_running_server(log)
 
     engine_dst = install_dir / "engine"
     copy_tree(code_src / "engine", engine_dst, log)
