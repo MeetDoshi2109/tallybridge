@@ -507,61 +507,272 @@ def install(install_dir: Path, log, progress, status, allow_github: bool = True,
 
 def build_gui(initial_dir: Path, allow_github: bool = True) -> None:
     import tkinter as tk
-    from tkinter import ttk, messagebox, scrolledtext
+    from tkinter import filedialog, messagebox, scrolledtext
 
+    # ---- palette ---------------------------------------------------------
+    BG = "#0b1120"          # window background
+    CARD = "#111c33"        # panel background
+    FIELD = "#0d1729"       # text field background
+    BORDER = "#1f2b46"      # subtle borders
+    ACCENT = "#3b82f6"      # brand blue
+    ACCENT_LIGHT = "#7cb0ff"
+    SUCCESS = "#22c55e"
+    TEXT = "#e6edf7"
+    MUTED = "#93a4bf"
+    TRACK = "#1c2942"
+
+    STEPS = (
+        "Checking for Python",
+        "Fetching the latest version",
+        "Copying application files",
+        "Creating the virtual environment",
+        "Installing dependencies",
+        "Verifying the installation",
+        "Creating shortcuts",
+    )
+
+    # Crisp fonts on high-DPI displays.
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+
+    # ---- small animated widgets -----------------------------------------
+    class GlowBar(tk.Canvas):
+        """A rounded progress bar with a moving shimmer while working."""
+
+        def __init__(self, master, height: int = 10):
+            super().__init__(master, height=height, bg=BG, highlightthickness=0, bd=0)
+            self._h = height
+            self.value = 0.0
+            self.active = False
+            self.phase = 0
+            self.bind("<Configure>", lambda _e: self.render())
+
+        def set(self, value: float, active: bool | None = None) -> None:
+            self.value = max(0.0, min(100.0, float(value)))
+            if active is not None:
+                self.active = active
+            self.render()
+
+        def tick(self) -> None:
+            if self.active:
+                self.phase = (self.phase + 3) % 100
+                self.render()
+
+        def render(self) -> None:
+            self.delete("all")
+            width = self.winfo_width()
+            if width <= 1:
+                return
+            h = self._h
+            pad = h / 2 + 0.5
+            x0, x1 = pad, width - pad
+            y = h / 2
+            self.create_line(x0, y, x1, y, width=h, capstyle="round", fill=TRACK)
+            frac = self.value / 100.0
+            if frac <= 0:
+                return
+            fx = x0 + (x1 - x0) * frac
+            if fx - x0 < h:
+                fx = x0 + h
+            self.create_line(x0, y, fx, y, width=h, capstyle="round", fill=ACCENT)
+            if self.active and frac > 0.05:
+                band = max((x1 - x0) * 0.16, h * 2)
+                center = x0 + (x1 - x0) * (self.phase / 100.0)
+                s0 = max(x0, center - band / 2)
+                s1 = min(fx, center + band / 2)
+                if s1 > s0 + 1:
+                    self.create_line(s0, y, s1, y, width=max(2, h - 2),
+                                     capstyle="round", fill=ACCENT_LIGHT)
+
+    class Spinner(tk.Canvas):
+        """A small rotating ring shown next to the status text."""
+
+        def __init__(self, master, size: int = 16):
+            super().__init__(master, width=size, height=size, bg=BG,
+                             highlightthickness=0, bd=0)
+            self._s = size
+            self._angle = 90
+            self._on = False
+
+        def start(self) -> None:
+            self._on = True
+
+        def stop(self) -> None:
+            self._on = False
+            self.delete("all")
+
+        def tick(self) -> None:
+            if not self._on:
+                return
+            self.delete("all")
+            s = self._s
+            self.create_oval(2, 2, s - 2, s - 2, outline=TRACK, width=2)
+            self.create_arc(2, 2, s - 2, s - 2, start=self._angle, extent=100,
+                            style="arc", outline=ACCENT, width=2)
+            self._angle = (self._angle - 25) % 360
+
+    class StepDot(tk.Canvas):
+        """Status dot for one setup stage (pending / active / done)."""
+
+        def __init__(self, master, size: int = 18):
+            super().__init__(master, width=size, height=size, bg=CARD,
+                             highlightthickness=0, bd=0)
+            self._s = size
+            self.state = "pending"
+            self.render()
+
+        def set(self, state: str) -> None:
+            self.state = state
+            self.render()
+
+        def render(self, pulse: float = 0.0) -> None:
+            self.delete("all")
+            c = self._s / 2
+            r = 6.0
+            if self.state == "done":
+                self.create_oval(c - r, c - r, c + r, c + r, fill=SUCCESS, outline="")
+                self.create_line(c - 3, c, c - 1, c + 3, c + 3.5, c - 3.5,
+                                 fill="#04121f", width=2,
+                                 capstyle="round", joinstyle="round")
+            elif self.state == "active":
+                rr = r + 2.5 * pulse
+                self.create_oval(c - rr, c - rr, c + rr, c + rr, outline=ACCENT, width=2)
+                self.create_oval(c - 3.2, c - 3.2, c + 3.2, c + 3.2, fill=ACCENT, outline="")
+            else:
+                self.create_oval(c - r, c - r, c + r, c + r, outline=BORDER, width=2)
+
+    def make_button(parent, text, command, kind="secondary"):
+        """A flat, hoverable button that ignores ttk's grey Windows look."""
+        if kind == "primary":
+            bg, hover, fg = ACCENT, ACCENT_LIGHT, "#ffffff"
+        elif kind == "ghost":
+            bg, hover, fg = BG, CARD, MUTED
+        else:
+            bg, hover, fg = CARD, "#1b2942", TEXT
+        btn = tk.Button(
+            parent, text=text, command=command, bg=bg, fg=fg,
+            activebackground=hover, activeforeground=fg,
+            font=("Segoe UI", 10, "bold" if kind == "primary" else "normal"),
+            relief="flat", bd=0, highlightthickness=0, padx=16, pady=8,
+            cursor="hand2",
+        )
+
+        def on_enter(_e):
+            if str(btn["state"]) != "disabled":
+                btn.configure(bg=hover)
+
+        def on_leave(_e):
+            if str(btn["state"]) != "disabled":
+                btn.configure(bg=bg)
+
+        btn.bind("<Enter>", on_enter)
+        btn.bind("<Leave>", on_leave)
+        return btn
+
+    # ---- window ----------------------------------------------------------
     root = tk.Tk()
     root.title(f"{APP_NAME} Setup")
-    root.geometry("720x540")
-    root.minsize(640, 480)
+    root.configure(bg=BG)
 
     messages: "queue.Queue[tuple]" = queue.Queue()
-    state = {"busy": False}
+    state = {"busy": False, "done": False}
     install_dir = tk.StringVar(value=str(initial_dir))
+    target_progress = [0.0]
+    shown_progress = [0.0]
+    current_step: list = [None]
+    clock = [0]
 
     # Header
-    header = tk.Frame(root, bg="#0b1120")
+    header = tk.Frame(root, bg=BG)
     header.pack(fill="x")
-    tk.Label(
-        header, text=f"{APP_NAME} Setup", bg="#0b1120", fg="white",
-        font=("Segoe UI", 16, "bold"),
-    ).pack(anchor="w", padx=18, pady=(16, 0))
+    tk.Frame(header, bg=ACCENT, height=3).pack(fill="x")
+    head_inner = tk.Frame(header, bg=BG)
+    head_inner.pack(fill="x", padx=24, pady=(14, 12))
+    tk.Label(head_inner, text=f"{APP_NAME} Setup", bg=BG, fg=TEXT,
+             font=("Segoe UI", 18, "bold")).pack(anchor="w")
     subtitle_var = tk.StringVar()
-    tk.Label(
-        header, textvariable=subtitle_var,
-        bg="#0b1120", fg="#94a3b8", font=("Segoe UI", 9),
-    ).pack(anchor="w", padx=18, pady=(2, 16))
+    tk.Label(head_inner, textvariable=subtitle_var, bg=BG, fg=MUTED,
+             font=("Segoe UI", 9)).pack(anchor="w", pady=(3, 0))
 
-    body = tk.Frame(root, bg="#f5f7fb")
-    body.pack(fill="both", expand=True)
+    content = tk.Frame(root, bg=BG)
+    content.pack(fill="both", expand=True, padx=24)
 
-    # Install location
-    path_row = tk.Frame(body, bg="#f5f7fb")
-    path_row.pack(fill="x", padx=18, pady=(14, 6))
-    tk.Label(path_row, text="Install location:", bg="#f5f7fb", font=("Segoe UI", 9)).pack(side="left")
-    tk.Entry(path_row, textvariable=install_dir, font=("Segoe UI", 9)).pack(
-        side="left", fill="x", expand=True, padx=(8, 0)
+    # Install folder card
+    folder_card = tk.Frame(content, bg=CARD, highlightbackground=BORDER,
+                           highlightthickness=1)
+    folder_card.pack(fill="x")
+    folder_inner = tk.Frame(folder_card, bg=CARD)
+    folder_inner.pack(fill="x", padx=16, pady=14)
+    tk.Label(folder_inner, text="INSTALLATION FOLDER", bg=CARD, fg=MUTED,
+             font=("Segoe UI", 8, "bold")).pack(anchor="w")
+    path_row = tk.Frame(folder_inner, bg=CARD)
+    path_row.pack(fill="x", pady=(8, 0))
+    path_entry = tk.Entry(
+        path_row, textvariable=install_dir, font=("Segoe UI", 10),
+        bg=FIELD, fg=TEXT, insertbackground=TEXT, relief="flat",
+        highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT,
     )
+    path_entry.pack(side="left", fill="x", expand=True, ipady=6)
+    browse_btn = make_button(path_row, "Browse…", lambda: browse())
+    browse_btn.pack(side="left", padx=(8, 0))
+    hint_var = tk.StringVar()
+    tk.Label(folder_inner, textvariable=hint_var, bg=CARD, fg=MUTED,
+             font=("Segoe UI", 8), justify="left", anchor="w",
+             wraplength=660).pack(anchor="w", pady=(8, 0))
 
-    # Progress
-    progress_bar = ttk.Progressbar(body, mode="determinate", maximum=100)
-    progress_bar.pack(fill="x", padx=18, pady=(6, 4))
+    # Setup progress card
+    steps_card = tk.Frame(content, bg=CARD, highlightbackground=BORDER,
+                          highlightthickness=1)
+    steps_card.pack(fill="x", pady=(12, 0))
+    steps_inner = tk.Frame(steps_card, bg=CARD)
+    steps_inner.pack(fill="x", padx=16, pady=14)
+    tk.Label(steps_inner, text="SETUP PROGRESS", bg=CARD, fg=MUTED,
+             font=("Segoe UI", 8, "bold")).pack(anchor="w")
+    steps_grid = tk.Frame(steps_inner, bg=CARD)
+    steps_grid.pack(fill="x", pady=(8, 0))
+    dots: list = []
+    step_labels: list = []
+    for i, label in enumerate(STEPS):
+        dot = StepDot(steps_grid)
+        dot.grid(row=i, column=0, sticky="w", pady=1)
+        text = tk.Label(steps_grid, text=label, bg=CARD, fg=MUTED,
+                        font=("Segoe UI", 9), anchor="w")
+        text.grid(row=i, column=1, sticky="w", padx=(10, 0), pady=1)
+        dots.append(dot)
+        step_labels.append(text)
 
+    # Progress + status
+    prog_wrap = tk.Frame(content, bg=BG)
+    prog_wrap.pack(fill="x", pady=(14, 0))
+    bar = GlowBar(prog_wrap, height=10)
+    bar.pack(fill="x")
+    status_row = tk.Frame(prog_wrap, bg=BG)
+    status_row.pack(fill="x", pady=(8, 0))
+    spinner = Spinner(status_row)
+    spinner.pack(side="left")
     status_var = tk.StringVar(value="Ready to install.")
-    tk.Label(body, textvariable=status_var, bg="#f5f7fb", fg="#475569",
-             font=("Segoe UI", 9)).pack(anchor="w", padx=18)
+    tk.Label(status_row, textvariable=status_var, bg=BG, fg=MUTED,
+             font=("Segoe UI", 9)).pack(side="left", padx=(8, 0))
 
-    # Log
+    # Collapsible log
+    log_frame = tk.Frame(content, bg=BG)
     log_text = scrolledtext.ScrolledText(
-        body, height=14, font=("Consolas", 8), bg="#0f172a", fg="#cbd5e1",
-        insertbackground="#cbd5e1", relief="flat", wrap="word",
+        log_frame, height=9, font=("Consolas", 8), bg="#081120", fg="#c7d2e0",
+        insertbackground="#c7d2e0", relief="flat", wrap="word",
+        highlightthickness=1, highlightbackground=BORDER,
     )
-    log_text.pack(fill="both", expand=True, padx=18, pady=(8, 12))
+    log_text.pack(fill="both", expand=True, pady=(10, 0))
     log_text.configure(state="disabled")
 
     # Footer
-    footer = tk.Frame(body, bg="#f5f7fb")
-    footer.pack(fill="x", padx=18, pady=(0, 16))
+    footer = tk.Frame(root, bg=BG)
+    footer.pack(fill="x", padx=24, pady=14)
 
+    # ---- behaviour -------------------------------------------------------
     def append_log(text: str) -> None:
         log_text.configure(state="normal")
         log_text.insert("end", text + "\n")
@@ -577,6 +788,60 @@ def build_gui(initial_dir: Path, allow_github: bool = True) -> None:
     def progress(value: float) -> None:
         messages.put(("progress", float(value)))
 
+    def step(index: int) -> None:
+        messages.put(("step", int(index)))
+
+    def set_inputs_enabled(enabled: bool) -> None:
+        value = "normal" if enabled else "disabled"
+        path_entry.configure(state=value)
+        browse_btn.configure(state=value)
+
+    def browse() -> None:
+        """Native Windows folder picker."""
+        if state["busy"]:
+            return
+        current = normalize_install_dir(install_dir.get())
+        start = current if current.exists() else current.parent
+        if not start.exists():
+            start = Path.home()
+        chosen = filedialog.askdirectory(
+            parent=root,
+            title="Choose where to install TallyBridge",
+            initialdir=str(start),
+            mustexist=False,
+        )
+        if chosen:
+            install_dir.set(str(Path(chosen)))
+
+    def open_folder() -> None:
+        target = normalize_install_dir(install_dir.get())
+        if not target.exists():
+            messagebox.showinfo(APP_NAME, "That folder does not exist yet.")
+            return
+        try:
+            os.startfile(str(target))  # type: ignore[attr-defined]
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror(APP_NAME, f"Could not open the folder.\n\n{exc}")
+
+    def apply_step(index: int) -> None:
+        current_step[0] = index
+        for i, (dot, label) in enumerate(zip(dots, step_labels)):
+            if i < index:
+                dot.set("done")
+                label.configure(fg=MUTED)
+            elif i == index:
+                dot.set("active")
+                label.configure(fg=TEXT)
+            else:
+                dot.set("pending")
+                label.configure(fg=MUTED)
+
+    def reset_steps() -> None:
+        current_step[0] = None
+        for dot, label in zip(dots, step_labels):
+            dot.set("pending")
+            label.configure(fg=MUTED)
+
     def launch_installed() -> None:
         base = normalize_install_dir(install_dir.get())
         venv_python = base / "engine" / "venv" / "Scripts" / "python.exe"
@@ -588,12 +853,13 @@ def build_gui(initial_dir: Path, allow_github: bool = True) -> None:
         launcher = base / "installer" / "launcher.py"
         try:
             subprocess.Popen([str(target), str(launcher)], cwd=str(base), creationflags=flags)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             messagebox.showerror(APP_NAME, f"Could not start TallyBridge automatically.\n\n{exc}")
 
     def worker() -> None:
         try:
-            install(Path(install_dir.get()), log, progress, status, allow_github=allow_github)
+            install(Path(install_dir.get()), log, progress, status,
+                    allow_github=allow_github, step=step)
         except FriendlyError as exc:
             messages.put(("error", (exc.title, exc.message, exc.details)))
         except Exception as exc:  # noqa: BLE001
@@ -608,31 +874,27 @@ def build_gui(initial_dir: Path, allow_github: bool = True) -> None:
         else:
             messages.put(("done", None))
 
-    install_button: ttk.Button | None = None
-
     def start() -> None:
-        if state["busy"]:
+        if state["busy"] or state["done"]:
             return
         state["busy"] = True
-        assert install_button is not None
-        install_button.configure(state="disabled")
-        path_entry_state("disabled")
+        updating = is_installed(normalize_install_dir(install_dir.get()))
+        primary_btn.configure(state="disabled", text="Updating…" if updating else "Installing…")
+        set_inputs_enabled(False)
         log_text.configure(state="normal")
         log_text.delete("1.0", "end")
         log_text.configure(state="disabled")
-        progress_bar["value"] = 0
-        status_var.set("Starting...")
+        reset_steps()
+        shown_progress[0] = 0.0
+        target_progress[0] = 0.0
+        bar.set(0.0, active=True)
+        spinner.start()
+        status_var.set("Starting…")
         threading.Thread(target=worker, daemon=True).start()
-
-    def path_entry_state(value: str) -> None:
-        for child in path_row.winfo_children():
-            if isinstance(child, tk.Entry):
-                child.configure(state=value)
 
     def wait_and_close() -> None:
         """Wait for TallyBridge to come up, then ask the GUI to close."""
-        # Give the server up to ~3 minutes to start answering.
-        for _ in range(360):
+        for _ in range(360):  # up to ~3 minutes
             if server_is_up():
                 messages.put(("opened", None))
                 return
@@ -652,25 +914,36 @@ def build_gui(initial_dir: Path, allow_github: bool = True) -> None:
                 elif kind == "status":
                     status_var.set(payload)
                 elif kind == "progress":
-                    progress_bar["value"] = payload
+                    target_progress[0] = payload
+                elif kind == "step":
+                    apply_step(payload)
                 elif kind == "done":
                     state["busy"] = False
-                    progress_bar["value"] = 100
+                    state["done"] = True
+                    target_progress[0] = 100.0
+                    apply_step(len(STEPS))
+                    bar.set(100.0, active=False)
+                    spinner.stop()
+                    primary_btn.configure(state="normal", text="Finish",
+                                          command=root.destroy)
+                    open_folder_btn.configure(state="normal")
+                    set_inputs_enabled(False)
                     status_var.set("Opening TallyBridge…")
                     append_log("Installation complete. Opening TallyBridge...")
-                    # Start the app, then close this window automatically once
-                    # the software has opened (the browser opens on its own).
+                    # Start the app, then close this window once it has opened
+                    # (the browser opens on its own).
                     launch_installed()
                     threading.Thread(target=wait_and_close, daemon=True).start()
                 elif kind == "opened":
-                    # The software has opened -- close the setup window itself.
                     root.destroy()
                     return
                 elif kind == "error":
                     state["busy"] = False
-                    assert install_button is not None
-                    install_button.configure(state="normal")
-                    path_entry_state("normal")
+                    bar.set(shown_progress[0], active=False)
+                    spinner.stop()
+                    set_inputs_enabled(True)
+                    primary_btn.configure(state="normal")
+                    refresh_mode()
                     title, message, details = payload
                     if details:
                         append_log(details)
@@ -680,26 +953,83 @@ def build_gui(initial_dir: Path, allow_github: bool = True) -> None:
             pass
         root.after(80, poll)
 
-    install_button = ttk.Button(footer, text="Install", command=start)
-    install_button.pack(side="right")
-    ttk.Button(footer, text="Close", command=root.destroy).pack(side="right", padx=(0, 8))
+    def animate() -> None:
+        """Single 30 fps loop: eases the bar, shimmers and pulses the active step."""
+        shown = shown_progress[0]
+        target = target_progress[0]
+        if abs(target - shown) < 0.3:
+            shown = target
+        else:
+            shown += (target - shown) * 0.16
+        shown_progress[0] = shown
+        bar.set(shown)
+        bar.tick()
+        spinner.tick()
+        index = current_step[0]
+        if state["busy"] and index is not None:
+            pulse = 0.5 + 0.5 * math.sin(clock[0] / 6.0)
+            dots[index].render(pulse)
+        clock[0] += 1
+        root.after(33, animate)
 
     def refresh_mode(*_args) -> None:
         """Switch the whole window between Install and Update wording."""
         exists = is_installed(normalize_install_dir(install_dir.get()))
-        install_button.configure(text="Update" if exists else "Install")
-        subtitle_var.set(
-            "Updates the existing TallyBridge at this location to the latest version."
-            if exists else
-            "Installs the local TallyBridge web app and adds a desktop shortcut."
-        )
-        if not state["busy"]:
+        if not state["busy"] and not state["done"]:
+            primary_btn.configure(text="Update" if exists else "Install")
+        if exists:
+            hint_var.set(
+                "TallyBridge is already installed here. Running setup updates it to the "
+                "latest version and keeps your database, settings and uploads."
+            )
+            subtitle_var.set("Updates the existing TallyBridge at this location.")
+        else:
+            hint_var.set(
+                "TallyBridge will be installed into this folder for your user account — "
+                "no administrator rights needed."
+            )
+            subtitle_var.set("Installs the TallyBridge web app and adds a desktop shortcut.")
+        if not state["busy"] and not state["done"]:
             status_var.set("Ready to update." if exists else "Ready to install.")
+
+    # ---- footer buttons --------------------------------------------------
+    details_open = [False]
+
+    def toggle_details() -> None:
+        if details_open[0]:
+            log_frame.pack_forget()
+            details_btn.configure(text="Show details  ▸")
+        else:
+            log_frame.pack(fill="both", expand=True, pady=(12, 0))
+            details_btn.configure(text="Hide details  ▾")
+        details_open[0] = not details_open[0]
+
+    details_btn = make_button(footer, "Show details  ▸", toggle_details, kind="ghost")
+    details_btn.pack(side="left")
+    open_folder_btn = make_button(footer, "Open folder", open_folder)
+    open_folder_btn.pack(side="left", padx=(8, 0))
+    open_folder_btn.configure(state="disabled")
+
+    primary_btn = make_button(footer, "Install", start, kind="primary")
+    primary_btn.pack(side="right")
+    make_button(footer, "Close", root.destroy).pack(side="right", padx=(0, 8))
 
     install_dir.trace_add("write", refresh_mode)
     refresh_mode()
 
+    # Centre on screen.
+    root.update_idletasks()
+    w, h = 780, 640
+    x = max(0, (root.winfo_screenwidth() - w) // 2)
+    y = max(0, (root.winfo_screenheight() - h) // 3)
+    root.geometry(f"{w}x{h}+{x}+{y}")
+    root.minsize(720, 600)
+
+    root.bind("<Return>", lambda _e: start())
+    root.bind("<Escape>", lambda _e: root.destroy())
+
     root.after(80, poll)
+    root.after(33, animate)
     root.mainloop()
 
 

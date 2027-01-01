@@ -50,6 +50,7 @@ analysis = Analysis(
     datas=datas,
     hiddenimports=[
         "tkinter", "tkinter.ttk", "tkinter.scrolledtext", "tkinter.messagebox",
+        "tkinter.filedialog",
     ],
     hookspath=[],
     hooksconfig={},
