@@ -91,8 +91,16 @@ DATE_RE = re.compile(
     r")"
 )
 
-# An amount such as 1,23,456.78 or 1234.50 (two decimal places).
-AMOUNT_RE = re.compile(r"\d{1,3}(?:,\d{2,3})*\.\d{2}|\d+\.\d{2}")
+# A money amount written as a *stand-alone field*, e.g. "1,23,456.78" or
+# "1234.50", optionally with a currency prefix or a trailing CR/DR marker. It
+# must occupy a whole whitespace-delimited token: a number glued inside the
+# narration text — such as an FX rate in "USD1069.5@94.72" — is not a field of
+# its own and must stay part of the narration instead of being read as an amount.
+_AMOUNT_TOKEN_RE = re.compile(
+    r"[+-]?(?:₹|Rs\.?|INR)?\d{1,3}(?:,\d{2,3})*\.\d{2}(?:[+-]|CR|DR)?"
+    r"|[+-]?(?:₹|Rs\.?|INR)?\d+\.\d{2}(?:[+-]|CR|DR)?",
+    re.IGNORECASE,
+)
 
 _CREDIT_HINTS = (
     " credit", "credit ", " cr ", "/cr", "deposit", "received", "refund",
@@ -153,6 +161,22 @@ def _to_float(value: str) -> float:
         return float(cleaned) if cleaned else 0.0
     except ValueError:
         return 0.0
+
+
+def _amount_fields(line: str) -> list[tuple[int, int, float]]:
+    """Return ``(start, end, value)`` for each amount on a line.
+
+    Only a whole whitespace-delimited token counts as an amount. A number that
+    is glued inside the narration — e.g. the FX rate in "…USD1069.5@94.72" — is
+    not a stand-alone field, so it is skipped and stays part of the narration
+    rather than being mistaken for a debit/credit amount.
+    """
+    fields: list[tuple[int, int, float]] = []
+    for match in re.finditer(r"\S+", line):
+        token = match.group(0)
+        if _AMOUNT_TOKEN_RE.fullmatch(token):
+            fields.append((match.start(), match.end(), _to_float(token)))
+    return fields
 
 
 class PDFParser:
@@ -380,16 +404,16 @@ class PDFParser:
             date_match = DATE_RE.search(line)
             if not date_match:
                 continue
-            amounts = AMOUNT_RE.findall(line)
-            if not amounts:
+            fields = _amount_fields(line)
+            if not fields:
                 continue
 
-            after_date = line[date_match.end():]
-            first_amount = AMOUNT_RE.search(after_date)
-            narration = after_date[:first_amount.start()] if first_amount else after_date
+            after_date = date_match.end()
+            first_amount = next((f for f in fields if f[0] >= after_date), fields[0])
+            narration = line[after_date:first_amount[0]]
             narration = re.sub(r"\s+", " ", narration).strip(" -/|")
 
-            nums = [_to_float(a) for a in amounts]
+            nums = [f[2] for f in fields]
             debit, credit, balance = self._split_amounts(nums, narration, prev_balance)
             if balance is not None:
                 prev_balance = balance

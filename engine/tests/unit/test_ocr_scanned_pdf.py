@@ -79,6 +79,43 @@ def test_ocr_not_attempted_when_disabled(tmp_path, monkeypatch):
     assert called["n"] == 0
 
 
+# ------------------------------------------------------ text fallback ------
+
+def test_text_parser_keeps_rate_in_narration_not_as_amount():
+    """A rate glued inside the narration must stay in the narration.
+
+    HDFC prints inward remittances as e.g. "…USD1069.5@94.72" — the 94.72 is the
+    FX rate, not a column. The text fallback used to match *any* two-decimal
+    number anywhere on the line, so the rate was taken as the amount (and the
+    narration was truncated at it). Only whole stand-alone fields are amounts.
+    """
+    text = (
+        "06/10/26 SOME CREDIT 1,00,000.00 2,90,900.42\n"
+        "07/10/26 INW031026I049915970USD1069.5@94.72 1,01,303.04 3,92,203.46\n"
+    )
+    rows = PDFParser()._parse_text_to_rows(text)
+    assert len(rows) == 2
+    row = rows[1]
+    assert row["debit_amount"] == "0.00"
+    assert row["credit_amount"] == "101303.04"
+    assert row["balance"] == "392203.46"
+    assert "USD1069.5@94.72" in row["narration"]
+
+
+def test_text_parser_still_reads_plain_debit_and_credit():
+    """Ordinary lines (amounts as their own columns) keep working."""
+    text = (
+        "01/02/26 UPI PAID TO ALPHA 1,200.00 45,000.00\n"
+        "02/02/26 SALARY RECEIVED 50,000.00 95,000.00\n"
+    )
+    rows = PDFParser()._parse_text_to_rows(text)
+    assert len(rows) == 2
+    assert rows[0]["debit_amount"] == "1200.00"
+    assert rows[0]["credit_amount"] == "0.00"
+    assert rows[1]["credit_amount"] == "50000.00"
+    assert rows[1]["debit_amount"] == "0.00"
+
+
 # ------------------------------------------------------------ integration ----
 
 @pytest.mark.skipif(_find_tesseract() is None, reason="Tesseract engine not installed")
