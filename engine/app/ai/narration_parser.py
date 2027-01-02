@@ -157,16 +157,23 @@ def _fallback_narration(text: str) -> str:
 
     Returns a normalised form of the original narration (dates, amounts and
     reference codes stripped) so distinct transactions never collapse into a
-    single generic bucket.  Falls back to the raw text when only noise remains.
+    single generic bucket.  The raw text is used only as a last resort and a
+    date is never allowed back into the label.
     """
-    s = _DATE_RE.sub(" ", text)
-    s = _AMOUNT_RE.sub(" ", s)
-    s = _LONG_CODE.sub(" ", s)
-    s = _IFSC.sub(" ", s)
+    base = _DATE_RE.sub(" ", text)
+    base = _AMOUNT_RE.sub(" ", base)
+    base = _IFSC.sub(" ", base)
+
+    s = _LONG_CODE.sub(" ", base)
     s = re.sub(r"[^A-Za-z0-9]+", " ", s)
     s = re.sub(r"\s+", " ", s).strip()
     if not s:
-        s = re.sub(r"\s+", " ", text).strip()
+        # Everything was a reference code — keep the codes, but never the date.
+        s = re.sub(r"[^A-Za-z0-9]+", " ", base)
+        s = re.sub(r"\s+", " ", s).strip()
+    if not s:
+        # Nothing but a date/amount survived — the raw text is all we have.
+        s = re.sub(r"\s+", " ", _DATE_RE.sub(" ", text)).strip()
     return _prettify_name(s[:48]) if s else "Bank Transaction"
 
 

@@ -1,4 +1,6 @@
 """Unit tests — narration parser"""
+import re
+
 import pytest
 from app.ai.narration_parser import parse_narration
 
@@ -101,3 +103,30 @@ def test_unattributable_rows_do_not_collapse():
     a = parse_narration("BIL/INFT/FGQ64675", credit_paise=100)
     b = parse_narration("BIL/INFT/FGQ64799", credit_paise=100)
     assert a.cleaned != b.cleaned
+
+
+# ---------------------------------------------------------------------------
+# Regression: the generic fallback must not leak the transaction date back into
+# the label (previously rows like "21/04/2025 NACH00000000002146" grouped by the
+# date, splitting one payee into a dozen per-date buckets).
+# ---------------------------------------------------------------------------
+FALLBACK_NARRATIONS = [
+    "21/04/2025 NACH00000000002146",
+    "28/04/2025 NACH00000000002146",
+    "27/03/2026 NACH00000000002146",
+    "14/04/2025 411555",
+    "02/05/2025 SBIYA25122221705673069475",
+]
+
+
+@pytest.mark.parametrize("narration", FALLBACK_NARRATIONS)
+def test_fallback_never_reintroduces_date(narration):
+    cleaned = parse_narration(narration, debit_paise=100).cleaned
+    assert re.search(r"\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}", cleaned) is None
+    assert "/20" not in cleaned
+
+
+def test_fallback_groups_ignore_the_date():
+    a = parse_narration("21/04/2025 NACH00000000002146", debit_paise=100)
+    b = parse_narration("28/04/2025 NACH00000000002146", debit_paise=100)
+    assert a.cleaned == b.cleaned
