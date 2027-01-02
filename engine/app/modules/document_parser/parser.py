@@ -117,6 +117,18 @@ class DocumentParser:
     Returns a list of raw row dicts regardless of source format.
     """
 
+    def __init__(self):
+        # One PDFParser per OCR setting, reused across parse() and extract_text()
+        # so an expensive OCR pass is only ever run once per file.
+        self._pdf_parsers: dict[bool, PDFParser] = {}
+
+    def _pdf(self, ocr_enabled: bool) -> PDFParser:
+        parser = self._pdf_parsers.get(ocr_enabled)
+        if parser is None:
+            parser = PDFParser(ocr_enabled=ocr_enabled)
+            self._pdf_parsers[ocr_enabled] = parser
+        return parser
+
     def parse(
         self,
         file_path: str,
@@ -128,7 +140,7 @@ class DocumentParser:
         source = _as_source(file_path, data)
 
         if ft == "PDF":
-            return PDFParser(ocr_enabled=ocr_enabled).parse(source)
+            return self._pdf(ocr_enabled).parse(source)
         if ft in ("XLSX", "XLS"):
             return ExcelParser().parse(source)
         return CSVParser().parse(source)
@@ -146,7 +158,7 @@ class DocumentParser:
         source = _as_source(file_path, data)
         try:
             if ft == "PDF":
-                return PDFParser(ocr_enabled=ocr_enabled)._extract_text(source)
+                return self._pdf(ocr_enabled).extract_text(source)
             if ft in ("XLSX", "XLS"):
                 import pandas as pd
                 values: list[str] = []

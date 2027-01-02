@@ -104,6 +104,45 @@ _DEBIT_HINTS = (
 )
 
 
+# Default render resolution for OCR — 300 DPI is what Tesseract expects and is
+# the sweet spot for scanned bank statements.
+_OCR_DPI = 300
+
+# Common install locations for the Tesseract engine (it is a native binary, not
+# a pip package, so we have to find it ourselves).
+_TESSERACT_HINTS = (
+    r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+    r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+    "/usr/bin/tesseract",
+    "/usr/local/bin/tesseract",
+    "/opt/homebrew/bin/tesseract",
+)
+
+
+def _find_tesseract() -> str | None:
+    """Locate the Tesseract binary: TESSERACT_CMD env var, then PATH, then the
+    usual install dirs. Returns None when the engine isn't installed."""
+    import os
+    import shutil
+
+    override = os.environ.get("TESSERACT_CMD")
+    if override and Path(override).exists():
+        return override
+
+    on_path = shutil.which("tesseract")
+    if on_path:
+        return on_path
+
+    local = os.environ.get("LOCALAPPDATA")
+    candidates = list(_TESSERACT_HINTS)
+    if local:
+        candidates.insert(2, str(Path(local) / "Programs" / "Tesseract-OCR" / "tesseract.exe"))
+    for candidate in candidates:
+        if candidate and Path(candidate).exists():
+            return candidate
+    return None
+
+
 def _normalise_header(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("\n", " ")).strip().lower()
 
@@ -120,20 +159,46 @@ class PDFParser:
     def __init__(self, ocr_enabled: bool = False):
         self.ocr_enabled = ocr_enabled
         self._last_colmap: dict[int, str] | None = None
+        # OCR of a multi-page scan is expensive and the worker asks for both the
+        # rows and the text of the same file — remember the extracted text.
+        self._text_cache: dict = {}
 
     def parse(self, source) -> list[dict]:
         # `source` is either a pathlib.Path (on-disk file) or an io.BytesIO
         # holding decrypted, in-memory content for a password-protected file.
-        # 1. Best effort: real table extraction.
+        # 1. Best effort: real table extraction (digital PDFs).
         rows = self._parse_tables(source)
         if rows:
             return rows
 
-        # 2. Fall back to text heuristics.
+        # 2. Otherwise fall back to text heuristics. An image-only scan has no
+        #    text layer, so extract_text() OCRs it when OCR is enabled.
+        return self._parse_text_to_rows(self.extract_text(source))
+
+    def extract_text(self, source) -> str:
+        """Return the document's full text (letterhead included). A PDF with no
+        text layer — i.e. a scan — is OCR'd when OCR is enabled."""
+        key = self._cache_key(source)
+        if key is not None and key in self._text_cache:
+            return self._text_cache[key]
         text = self._extract_text(source)
-        if not text.strip() and self.ocr_enabled and isinstance(source, Path):
+        if not text.strip() and self.ocr_enabled:
             text = self._ocr_extract(source)
-        return self._parse_text_to_rows(text)
+        if key is not None:
+            self._text_cache[key] = text
+        return text
+
+    @staticmethod
+    def _cache_key(source):
+        """Stable cache key for on-disk files (size + mtime); None disables
+        caching for in-memory buffers, whose identity isn't reliable."""
+        if isinstance(source, Path):
+            try:
+                st = source.stat()
+                return (str(source), st.st_size, int(st.st_mtime))
+            except OSError:
+                return None
+        return None
 
     # ------------------------------------------------------------------ tables
 
@@ -262,13 +327,38 @@ class PDFParser:
             logger.error("PDF text extraction failed: %s", exc)
             return ""
 
-    def _ocr_extract(self, path: Path) -> str:
-        """OCR for scanned PDFs using pytesseract + pdf2image."""
+    def _ocr_extract(self, source) -> str:
+        """OCR an image-only PDF.
+
+        Each page is rendered to a bitmap with pdfplumber (which uses its
+        bundled pypdfium2 renderer, so no external Poppler/Ghostscript is
+        needed) and read with Tesseract. Returns "" when OCR isn't available,
+        so a scanned upload degrades to the normal "enable OCR" message rather
+        than crashing the worker.
+        """
         try:
-            from pdf2image import convert_from_path
+            import pdfplumber
             import pytesseract
-            images = convert_from_path(str(path))
-            return "\n".join(pytesseract.image_to_string(img) for img in images)
+        except ImportError:
+            logger.warning("OCR skipped: pytesseract/pdfplumber not installed")
+            return ""
+
+        engine = _find_tesseract()
+        if not engine:
+            logger.warning(
+                "OCR skipped: Tesseract engine not found "
+                "(install it or set TESSERACT_CMD)"
+            )
+            return ""
+        pytesseract.pytesseract.tesseract_cmd = engine
+
+        try:
+            with pdfplumber.open(source) as pdf:
+                pages = []
+                for page in pdf.pages:
+                    image = page.to_image(resolution=_OCR_DPI).original
+                    pages.append(pytesseract.image_to_string(image, config="--psm 6"))
+            return "\n".join(pages)
         except Exception as exc:
             logger.error("OCR extraction failed: %s", exc)
             return ""

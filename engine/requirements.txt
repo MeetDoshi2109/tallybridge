@@ -39,9 +39,15 @@ msoffcrypto-tool>=5.0.0
 # Document export (PDF reports)
 reportlab>=4.0.0
 
-# OCR (optional — required only for scanned PDFs)
-# pytesseract==0.3.10
-# pdf2image==1.17.0
+# OCR (scanned / image-only PDFs). pytesseract is the Python wrapper; page
+# rendering reuses pdfplumber's bundled pypdfium2 renderer, so no external
+# Poppler/Ghostscript is needed. The Tesseract engine itself is a native binary
+# and must be installed separately — on Windows
+# `winget install UB-Mannheim.TesseractOCR`. The app auto-detects it (PATH and
+# common install dirs) or honours the TESSERACT_CMD env var, and simply skips
+# OCR when it is absent.
+pytesseract>=0.3.10
+pypdfium2>=4.0.0
 
 # AI / text matching
 # (Stage 2 — add after transaction pipeline is validated)
