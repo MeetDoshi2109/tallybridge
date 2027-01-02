@@ -9,6 +9,7 @@ raises) so the app keeps working offline.
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timezone
 
 import httpx
@@ -51,10 +52,16 @@ async def check_for_update() -> dict:
     }
 
     url = f"https://api.github.com/repos/{settings.github_repo}/commits/{settings.github_branch}"
+    # GitHub serves unauthenticated API responses through a ~1 minute CDN cache.
+    # Without a unique query string a check run right after an update could still
+    # see the previous commit and report that a newer build is available even
+    # though the app is already current. The nonce forces a fresh read of the head.
+    params = {"_": int(time.time())}
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
             resp = await client.get(
                 url,
+                params=params,
                 headers={
                     "Accept": "application/vnd.github+json",
                     "User-Agent": "TallyBridge",

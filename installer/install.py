@@ -306,7 +306,12 @@ def fetch_commit_info(log) -> dict | None:
     be reached (the caller then records the install as "bundled").
     """
     owner, name = _repo_parts()
-    url = f"https://api.github.com/repos/{owner}/{name}/commits/{REPO_BRANCH}"
+    # GitHub serves unauthenticated API responses through a ~1 minute CDN cache,
+    # so an install run shortly after a push would otherwise read the *previous*
+    # commit and record a build older than the code it just downloaded -- making
+    # the freshly updated app keep reporting that an update was available. A
+    # unique query string bypasses that cache so we read the true head.
+    url = f"https://api.github.com/repos/{owner}/{name}/commits/{REPO_BRANCH}?_={int(time.time())}"
     try:
         req = urllib.request.Request(
             url,
