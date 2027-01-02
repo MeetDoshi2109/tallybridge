@@ -204,16 +204,21 @@ def _safe_extract(tar: tarfile.TarFile, dest: Path) -> None:
     tar.extractall(dest)
 
 
-def download_latest_source(log) -> Path | None:
+def download_source(log, ref: str) -> Path | None:
     """
-    Download the newest commit of the repository and return the extracted root.
+    Download a commit of the repository and return the extracted root.
 
-    Uses GitHub's archive endpoint, so ``git`` does not need to be installed.
-    Returns ``None`` (rather than raising) when the download or the archive
-    contents are not usable, so the caller can fall back to the bundled code.
+    ``ref`` is a commit SHA or a branch name. The caller passes a SHA so the code
+    that gets installed is exactly the commit that is recorded in
+    ``build-info.json`` -- downloading a moving branch while recording a commit
+    read separately could make a freshly updated app keep reporting that a newer
+    build was available. Uses GitHub's archive endpoint, so ``git`` does not need
+    to be installed. Returns ``None`` (rather than raising) when the download or
+    the archive contents are not usable, so the caller can fall back to the
+    bundled code.
     """
     owner, name = _repo_parts()
-    url = f"https://codeload.github.com/{owner}/{name}/tar.gz/refs/heads/{REPO_BRANCH}"
+    url = f"https://codeload.github.com/{owner}/{name}/tar.gz/{ref}"
     log(f"Downloading the latest version from GitHub ({REPO_BRANCH})...")
     log(f"$ GET {url}")
 
@@ -243,9 +248,15 @@ def download_latest_source(log) -> Path | None:
 
 
 def resolve_code_source(bundled: Path, log, allow_github: bool,
-                        confirm_retry=None) -> Path:
+                        confirm_retry=None) -> tuple[Path, dict | None]:
     """
     Pick where the application code comes from: GitHub latest, else bundled.
+
+    Returns ``(code_root, commit_info)`` where ``commit_info`` is the commit that
+    was actually installed (``None`` for a bundled install). The commit is
+    resolved *before* the download and the archive is fetched by that exact SHA,
+    so the code on disk and the recorded build always agree -- otherwise a
+    just-updated app could keep reporting that a newer build was available.
 
     The newest code is always preferred so the installed app carries the latest
     bug fixes. When the download fails the user is asked to connect to the
@@ -254,13 +265,19 @@ def resolve_code_source(bundled: Path, log, allow_github: bool,
     """
     if not allow_github:
         log("Using the version bundled with this installer.")
-        return bundled
+        return bundled, None
 
     while True:
-        fetched = download_latest_source(log)
+        # Ask GitHub which commit is the head, then download that commit. Reading
+        # the commit id separately from the download meant the two could disagree
+        # (GitHub's commit API can lag its archive endpoint by up to a minute), so
+        # a fresh update recorded an older commit and looked out of date.
+        commit_info = fetch_commit_info(log)
+        ref = (commit_info or {}).get("commit") or REPO_BRANCH
+        fetched = download_source(log, ref)
         if fetched is not None:
             log("Using the latest code from GitHub.")
-            return fetched
+            return fetched, commit_info
 
         log("Could not download the latest version from GitHub.")
         if confirm_retry is None:
@@ -277,7 +294,7 @@ def resolve_code_source(bundled: Path, log, allow_github: bool,
         log("Retrying the download...")
 
     log("Falling back to the version bundled with this installer.")
-    return bundled
+    return bundled, None
 
 
 def fetch_commit_info(log) -> dict | None:
@@ -507,10 +524,7 @@ def install(install_dir: Path, log, progress, status, allow_github: bool = True,
     status("Getting the latest version...")
     mark(1)
     progress(12)
-    code_src = resolve_code_source(bundled, log, allow_github, confirm_retry)
-    # Remember exactly which commit we are installing (only meaningful when the
-    # code came from GitHub; a bundled install has no known commit).
-    commit_info = fetch_commit_info(log) if code_src != bundled else None
+    code_src, commit_info = resolve_code_source(bundled, log, allow_github, confirm_retry)
 
     status("Copying application files...")
     mark(2)
