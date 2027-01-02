@@ -32,8 +32,14 @@ def _read_build_file() -> dict:
         return {}
 
 
+@lru_cache(maxsize=1)
 def _read_git() -> dict:
-    """Best-effort read of the local git HEAD (developer / from-source runs)."""
+    """Best-effort read of the local git HEAD (developer / from-source runs).
+
+    Cached because a source checkout has a ``.git`` directory and this shells
+    out to git; the HEAD only moves on commit, and a dev restart picks it up.
+    A real installation has no ``.git``, so this returns ``{}`` without work.
+    """
     if not (_INSTALL_ROOT / ".git").exists():
         return {}
     try:
@@ -54,9 +60,15 @@ def _read_git() -> dict:
         return {}
 
 
-@lru_cache(maxsize=1)
 def load_build_info() -> dict:
-    """Return the normalised build metadata for the running installation."""
+    """Return the normalised build metadata for the running installation.
+
+    Deliberately *not* cached: the installer rewrites ``build-info.json`` while
+    the app may still be running, and the About panel / update check live off
+    this value. Reading it fresh on each call means a successful update is
+    reflected immediately instead of the app insisting a newer build is
+    available until it happens to be restarted.
+    """
     data = {**_read_git(), **_read_build_file()}
 
     commit = (data.get("commit") or "").strip() or None

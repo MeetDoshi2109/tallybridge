@@ -148,9 +148,14 @@ def stop_running_server(log) -> None:
     update must stop the previous instance before copying the new files.
     """
     log("Stopping any running TallyBridge so the update takes effect...")
+    # Match both the shortcut launcher (launcher.py) and the engine server
+    # itself (uvicorn app.main:app), so a previous instance is stopped however
+    # it was started. Otherwise the old process keeps the port, the launcher
+    # just reopens the *old* server, and the update appears to do nothing.
     script = (
         "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | "
-        "Where-Object { $_.CommandLine -and $_.CommandLine -match 'launcher\\.py' } | "
+        "Where-Object { $_.CommandLine -and "
+        "($_.CommandLine -match 'launcher\\.py' -or $_.CommandLine -match 'app\\.main:app') } | "
         "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"
     )
     powershell(script)
