@@ -130,3 +130,76 @@ def test_fallback_groups_ignore_the_date():
     a = parse_narration("21/04/2025 NACH00000000002146", debit_paise=100)
     b = parse_narration("28/04/2025 NACH00000000002146", debit_paise=100)
     assert a.cleaned == b.cleaned
+
+
+# ---------------------------------------------------------------------------
+# Regression: creditor names must be shown in full. The parser used to hard
+# truncate every generated label at 48 characters, hiding part of long payee
+# names (and able to merge two different creditors that shared a 48-char
+# prefix).
+# ---------------------------------------------------------------------------
+def test_long_creditor_name_is_not_truncated():
+    result = parse_narration(
+        "NEFT/PARASMANI DRUGS AND PHARMACEUTICALS PRIVATE LIMITED MUMBAI MAHARASHTRA",
+        credit_paise=100,
+    )
+    assert result.payment_mode == "NEFT"
+    assert result.counterparty == "Parasmani Drugs Pharmaceuticals Mumbai Maharashtra"
+    assert len(result.counterparty) > 48
+    assert result.cleaned == "NEFT Receipt from Parasmani Drugs Pharmaceuticals Mumbai Maharashtra"
+
+
+# ---------------------------------------------------------------------------
+# Regression: the NEFT bank prefix "INF" ("INF/INFT/…") is a template token,
+# not a counterparty. It used to collapse 100+ unrelated transfers into the
+# meaningless group "NEFT Payment to Inf".
+# ---------------------------------------------------------------------------
+def test_bank_prefix_inf_is_never_a_counterparty():
+    a = parse_narration("INF/INFT/043910003", debit_paise=100)
+    b = parse_narration("INF/INFT/043931297", debit_paise=100)
+    assert a.counterparty is None and b.counterparty is None
+    assert a.cleaned == "NEFT Payment 043910003"
+    assert b.cleaned == "NEFT Payment 043931297"
+    assert a.cleaned != b.cleaned
+
+
+# ---------------------------------------------------------------------------
+# Hybrid grouping: rows with an identifiable party group by the party; rows
+# with no party are split by the bank reference so a boilerplate narration
+# shared by thousands of unrelated cheques never merges them.
+# ---------------------------------------------------------------------------
+def test_same_party_groups_together():
+    a = parse_narration("UPI/DR/546527259053/Ayush", debit_paise=100)
+    b = parse_narration("UPI/DR/998877665544/AYUSH", debit_paise=100)
+    assert a.counterparty == b.counterparty == "Ayush"
+    assert a.cleaned == b.cleaned == "UPI Payment to Ayush"
+
+
+def test_no_party_rows_split_by_bank_reference():
+    a = parse_narration("BY OWCLG-CTS From Br :15", debit_paise=100, reference_number="3218")
+    b = parse_narration("BY OWCLG-CTS From Br :15", debit_paise=100, reference_number="2730")
+    assert a.counterparty is None and b.counterparty is None
+    assert a.cleaned == "By Owclg Cts From Br 15 · 3218"
+    assert b.cleaned == "By Owclg Cts From Br 15 · 2730"
+    assert a.cleaned != b.cleaned
+
+
+def test_known_bank_categories_stay_grouped():
+    # Fees / tax / cash map to one ledger, so they group by category rather
+    # than being split by reference.
+    assert parse_narration("BY CASH", credit_paise=100).cleaned == "Cash Deposit"
+    assert parse_narration("IMPS Chg Jan", debit_paise=100).cleaned == "Bank Charges"
+    assert parse_narration(
+        "031026I049915970DPO2728030837555CGST 0000071026172229 07/10/26", debit_paise=100
+    ).cleaned == "GST / Bank Tax Charges"
+
+
+def test_bank_returns_split_by_cheque_reference():
+    # Unlike fees/tax/interest/cash, a returned cheque is tied to one specific
+    # original transaction — two returns must never share a group, so each is
+    # disambiguated by its cheque reference.
+    a = parse_narration("OWCLG CTS RTN", debit_paise=100, reference_number="107674")
+    b = parse_narration("OWCLG CTS RTN", debit_paise=100, reference_number="129959")
+    assert a.cleaned == "Cheque / Bank Return · 107674"
+    assert b.cleaned == "Cheque / Bank Return · 129959"
+    assert a.cleaned != b.cleaned

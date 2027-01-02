@@ -195,6 +195,71 @@ Progress stages: `3 Starting → 8 Validating → 12 Decrypting → 20 Reading �
 - The PDF/Excel/CSV parsers accept a Path **or** an `io.BytesIO` (used for
   decrypted content).
 
+### 2.5 Narration generation & grouping accuracy
+
+**Symptoms.** Creditor names were cut off mid-word in the transactions view
+(“…Medical Stores Priva Bki”, “…Axl Phon”); 134 unrelated NEFT transfers
+collapsed into one group `NEFT Payment to Inf`; and 1,164 unrelated cheque rows
+shared the single group key `By Owclg Cts From Br 15` because they print
+identical boilerplate narration.
+
+**Root causes** (`ai/narration_parser.py`):
+
+1. Every generated label was hard-truncated at 48 characters, hiding the tail of
+   long payee names — and able to merge two different creditors that shared a
+   48-char prefix.
+2. The NEFT template prefix `INF`/`INFT` passed the “looks like a name” test and
+   became the counterparty for 100+ unrelated transfers.
+3. Row uniqueness relied on the narration text alone. For boilerplate rows the
+   only distinguishing column is the bank reference (cheque no. / UTR / mandate
+   id), which was never used.
+
+**Narration rules** (module docstring):
+
+- Never treat a date, amount, reference code or bank code as a counterparty.
+- Counterparty names are kept in full — no length cap.
+- Bank/template tokens (`INF`, `INFT`, `NEFT`, `CTS`, `OWCLG`, …) are never a
+  party; `INF`/`INFT` were added to the noise list.
+- When no party can be identified, the label falls back to a normalised form of
+  the original narration rather than a generic “Bank Payment”.
+
+**Grouping rule — “Hybrid: parties + known fees/tax, split the rest”.** The
+`cleaned` label doubles as the group key for the “Group by Party” / bulk-clear
+view (`GET /transactions/party-summary`), so it distinguishes rows as:
+
+- **Identified party** → group by the full counterparty name.
+- **Known bank category** (fees, GST/tax, interest, salary, rent, fixed deposit,
+  cash/ATM, refund, foreign remittance, advance) → group by the category,
+  because each maps to one ledger.
+- **No party / no category** → split by the bank reference (cheque no. / UTR /
+  mandate id) appended as ` · <ref>`, else by the longest code inside the
+  narration. A cheque/bank **return** is not a shared category and is split by
+  its cheque reference like any other no-party row.
+
+`parse_narration()` now accepts the bank `reference_number`; it is threaded
+through from the import worker (`workers/document_worker.py`) and the read paths
+(`api/routes/transactions.py`: `_tx_dict`, `auto_classify`).
+
+**Verification evidence.** Against the live database (3,726 transactions),
+comparing the old stored labels with the new output:
+
+| Check | Result |
+|---|---|
+| Counterparty tokens not found in the source narration | **0** |
+| Formerly 48-char-capped labels now shown in full | **44** |
+| No-party non-category rows that dropped their reference | **0** |
+| No-party category rows collapsing to a ledger label (intended) | 4 |
+| Groups | 706 → **1,996** |
+| Groups mixing more than one named party | **0** |
+| Boilerplate collapses (unrelated rows sharing a key) | 7 → **0** |
+| Explicit cross-reference of 120 records vs source | **120 / 120 pass** |
+| Labels changed by the fix | 1,377 / 3,726 |
+
+Notable splits: `NEFT Payment to Inf` 134 rows → 134 groups; `By Owclg Cts From
+Br 15` 1,164 rows → 1,131 groups; `Cheque / Bank Return` 22 rows → 21 groups.
+Regression tests live in `tests/unit/test_narration_parser.py` (46 cases); the
+full engine suite is **136 passed**.
+
 ---
 
 ## 3. User-facing feedback / edge-case matrix

@@ -153,6 +153,7 @@ async def _run(job_id: str, opts: dict, db: AsyncSession) -> None:
             normalised["narration"],
             debit_paise=normalised["debit_paise"],
             credit_paise=normalised["credit_paise"],
+            reference_number=normalised.get("reference_number"),
         )
         ledger, confidence = classifier.classify(
             normalised["narration"],

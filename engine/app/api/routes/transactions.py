@@ -40,7 +40,12 @@ def _ok(data):
 
 
 def _tx_dict(t: Transaction, bank_map: dict | None = None) -> dict:
-    parsed = parse_narration(t.narration, debit_paise=t.debit_paise or 0, credit_paise=t.credit_paise or 0)
+    parsed = parse_narration(
+        t.narration,
+        debit_paise=t.debit_paise or 0,
+        credit_paise=t.credit_paise or 0,
+        reference_number=t.reference_number,
+    )
     bank = (bank_map or {}).get(t.file_id, {})
     return {
         "transaction_id":    t.id,
@@ -296,7 +301,12 @@ async def auto_classify_transactions(body: dict | None = None, db: AsyncSession 
     updated = 0
     suggested_names: set[str] = set()
     for tx in txs:
-        parsed = parse_narration(tx.narration, debit_paise=tx.debit_paise or 0, credit_paise=tx.credit_paise or 0)
+        parsed = parse_narration(
+            tx.narration,
+            debit_paise=tx.debit_paise or 0,
+            credit_paise=tx.credit_paise or 0,
+            reference_number=tx.reference_number,
+        )
         tx.narration_cleaned = parsed.cleaned
 
         if overwrite_approved or not tx.approved_ledger:

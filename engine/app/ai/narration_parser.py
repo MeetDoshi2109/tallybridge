@@ -6,15 +6,36 @@ for every bank transaction.
 
 The generated ``cleaned`` narration doubles as the grouping key for the
 "Group by Party" / bulk-clear view, so it has to stay stable and meaningful
-across the very different narration styles used by Indian banks.  Two rules
-keep that grouping correct:
+across the very different narration styles used by Indian banks.
 
+Narration rules
+---------------
   * Never treat a date, amount, reference code or bank code as a counterparty.
     (This is what collapsed every HDFC row ending in "01/10/26" into the
     meaningless group "Bank Payment to 26".)
+  * Counterparty names are kept in full — no length cap — so two different
+    creditors that happen to share a long prefix can never be confused.
+  * Bank/template tokens (INF, INFT, NEFT, CTS, OWCLG, …) are never a party.
   * When no counterparty can be confidently identified, fall back to a
     normalised form of the original narration instead of a generic
     "Bank Payment", so unrelated transactions never merge into one bucket.
+
+Grouping rule ("Hybrid: parties + known fees/tax, split the rest")
+------------------------------------------------------------------
+The ``cleaned`` label is the group key, and it distinguishes rows as follows:
+
+  * Identified party      → group by the full counterparty name
+                            ("UPI Payment to Ayush").
+  * Known bank category   → group by the category (fees, GST/tax, interest,
+                            salary, rent, fixed deposit, cash, ATM, refund…),
+                            because these map to one ledger.
+  * No party / no category → split by a distinguishing identifier taken from
+                            the bank reference column (cheque no. / UTR /
+                            mandate id) or, failing that, from the longest
+                            code inside the narration itself.  This stops
+                            boilerplate rows like "By Owclg Cts From Br 15"
+                            (1,000+ unrelated cheques) from collapsing into a
+                            single group.
 """
 import re
 from dataclasses import dataclass
@@ -65,7 +86,7 @@ _BANK_CODE = re.compile(
 
 # Words that carry no counterparty information.
 _NOISE_WORDS = {
-    "UPI", "UPIR", "UPIDEBITREV", "UPIREV", "NEFT", "NEFTCR", "INFT", "IMPS",
+    "UPI", "UPIR", "UPIDEBITREV", "UPIREV", "NEFT", "NEFTCR", "INF", "INFT", "IMPS",
     "RTGS", "CHQ", "CHEQUE", "BY", "TO", "FROM", "TRANSFER", "PAYMENT",
     "CREDIT", "DEBIT", "DR", "CR", "INB", "UTR", "NO", "TXN", "TRF", "AMT",
     "AMOUNT", "BRANCH", "REF", "REFERENCENO", "BANKREFERENCENO", "ONLINE",
@@ -149,7 +170,10 @@ def _extract_party(text: str) -> str | None:
         names.append(tok)
     if not names:
         return None
-    return _prettify_name(" ".join(names)[:48])
+    # Keep the counterparty name in full — a length cap here previously
+    # truncated genuine creditors (e.g. "…Medical Stores Priva Bki") and could
+    # even merge two distinct long names that shared a 48-character prefix.
+    return _prettify_name(" ".join(names))
 
 
 def _fallback_narration(text: str) -> str:
@@ -174,7 +198,8 @@ def _fallback_narration(text: str) -> str:
     if not s:
         # Nothing but a date/amount survived — the raw text is all we have.
         s = re.sub(r"\s+", " ", _DATE_RE.sub(" ", text)).strip()
-    return _prettify_name(s[:48]) if s else "Bank Transaction"
+    # No length cap: the full normalised narration is the group label.
+    return _prettify_name(s) if s else "Bank Transaction"
 
 
 def _prettify_name(raw: str) -> str:
@@ -226,23 +251,63 @@ def _disambiguator(text: str) -> str | None:
     return m.group(0) if m else None
 
 
-def _mode_label(mode: str, action: str, prep: str, party: str | None, core: str) -> str:
+def _reference_token(reference_number: str | None) -> str | None:
+    """The bank reference (cheque no. / UTR / mandate id) as a label suffix.
+
+    Some banks print an identical boilerplate narration for thousands of
+    unrelated rows ("BY OWCLG-CTS From Br :15").  The only column that tells
+    those rows apart is the reference, so it is appended to keep their groups
+    split instead of collapsing into one bucket.
+    """
+    if reference_number is None:
+        return None
+    ref = re.sub(r"\s+", " ", str(reference_number)).strip()
+    if not ref or ref.lower() in ("nan", "none", "null"):
+        return None
+    return ref
+
+
+def _with_ref(label: str, text: str, ref_token: str | None) -> str:
+    """Keep a no-party label unique so unrelated transactions never share a group.
+
+    Appends the bank reference when one is available, otherwise a distinguishing
+    code found inside the narration itself.  A token already present in the
+    label is never duplicated (so a mandate id that already survived into the
+    label does not get appended twice).
+    """
+    low = label.lower()
+    if ref_token and ref_token.lower() not in low:
+        return f"{label} · {ref_token}"
+    if not ref_token:
+        dis = _disambiguator(text)
+        if dis and dis.lower() not in low:
+            return f"{label} · {dis}"
+    return label
+
+
+def _mode_label(
+    mode: str, action: str, prep: str, party: str | None, core: str, ref_token: str | None = None
+) -> str:
     """Readable label for a payment-mode row; falls back to a distinguishing code."""
     if party:
         return f"{mode} {action} {prep} {party}"
     dis = _disambiguator(core)
-    return f"{mode} {action} {dis}" if dis else f"{mode} {action}"
+    if dis:
+        return f"{mode} {action} {dis}"
+    return _with_ref(f"{mode} {action}", core, ref_token)
 
 
 def parse_narration(
     narration: str,
     debit_paise: int = 0,
     credit_paise: int = 0,
+    reference_number: str | None = None,
 ) -> ParsedNarration:
     text = re.sub(r"\s+", " ", (narration or "")).strip()
     is_credit = credit_paise > 0 and debit_paise == 0
     action = "Receipt" if is_credit else "Payment"
     prep = "from" if is_credit else "to"
+    ref_token = _reference_token(reference_number)
 
     if not text:
         return ParsedNarration("OTHER", None, None, f"Bank {action}")
@@ -285,7 +350,12 @@ def parse_narration(
         return ParsedNarration("CHARGES", None, None, "Bank Charges")
 
     if _RETURNED.search(core):
-        return ParsedNarration("OTHER", None, None, "Cheque / Bank Return")
+        # A returned cheque belongs to one specific original transaction, not a
+        # shared category (unlike fees/tax/interest/cash), so each return is
+        # kept in its own group by appending the bank reference (cheque no.).
+        return ParsedNarration(
+            "OTHER", None, None, _with_ref("Cheque / Bank Return", core, ref_token)
+        )
 
     if _INTEREST.search(core):
         return ParsedNarration(
@@ -323,18 +393,18 @@ def parse_narration(
     if _UPI.search(core):
         if party and "paytm" in party.lower():
             return ParsedNarration("UPI", None, party, f"UPI {action} - {party}")
-        return ParsedNarration("UPI", None, party, _mode_label("UPI", action, prep, party, core))
+        return ParsedNarration("UPI", None, party, _mode_label("UPI", action, prep, party, core, ref_token))
 
     if _NEFT.search(core):
         if "paytm" in core.lower():
             return ParsedNarration("NEFT", None, "Paytm Payments", f"NEFT {action} {prep} Paytm Payments")
-        return ParsedNarration("NEFT", None, party, _mode_label("NEFT", action, prep, party, core))
+        return ParsedNarration("NEFT", None, party, _mode_label("NEFT", action, prep, party, core, ref_token))
 
     if _IMPS.search(core):
-        return ParsedNarration("IMPS", None, party, _mode_label("IMPS", action, prep, party, core))
+        return ParsedNarration("IMPS", None, party, _mode_label("IMPS", action, prep, party, core, ref_token))
 
     if _RTGS.search(core):
-        return ParsedNarration("RTGS", None, party, _mode_label("RTGS", action, prep, party, core))
+        return ParsedNarration("RTGS", None, party, _mode_label("RTGS", action, prep, party, core, ref_token))
 
     if _CHQ.search(core):
         ref_match = re.search(r"(?:CHQ|CHEQUE)[^\dA-Za-z]{0,6}(\d{3,})", core, re.I)
@@ -344,9 +414,12 @@ def parse_narration(
         else:
             dis = ref or _disambiguator(core)
             label = f"Cheque {action} {dis}" if dis else f"Cheque {action}"
+            label = _with_ref(label, core, ref_token)
         return ParsedNarration("CHQ", ref, party, label)
 
-    # 3. Clean fallback so every single transaction has a stable narration
+    # 3. Clean fallback so every single transaction has a stable narration.
+    #    With no party the label is only a group key once it carries a
+    #    distinguishing reference, so unrelated rows never share a group.
     if party:
         return ParsedNarration("OTHER", None, party, f"Bank {action} {prep} {party}")
-    return ParsedNarration("OTHER", None, None, _fallback_narration(core))
+    return ParsedNarration("OTHER", None, None, _with_ref(_fallback_narration(core), core, ref_token))
