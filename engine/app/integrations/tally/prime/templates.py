@@ -158,14 +158,8 @@ def voucher_import_xml(
     )
 
     master_xml = _ledger_master_items(ledgers) if ledgers else ""
-
-    entries_xml = "\n".join(_voucher_xml(v) for v in vouchers)
-    return f"""<ENVELOPE>
-  <HEADER>
-    <TALLYREQUEST>Import Data</TALLYREQUEST>
-  </HEADER>
-  <BODY>
-    <IMPORTDATA>
+    masters_block = (
+        f"""    <IMPORTDATA>
       <REQUESTDESC>
         <REPORTNAME>All Masters</REPORTNAME>
         {master_static}
@@ -174,7 +168,18 @@ def voucher_import_xml(
         {master_xml}
       </REQUESTDATA>
     </IMPORTDATA>
-    <IMPORTDATA>
+"""
+        if master_xml
+        else ""
+    )
+
+    entries_xml = "\n".join(_voucher_xml(v) for v in vouchers)
+    return f"""<ENVELOPE>
+  <HEADER>
+    <TALLYREQUEST>Import Data</TALLYREQUEST>
+  </HEADER>
+  <BODY>
+{masters_block}    <IMPORTDATA>
       <REQUESTDESC>
         <REPORTNAME>Vouchers</REPORTNAME>
         {voucher_static}
@@ -241,17 +246,23 @@ def _voucher_delete_item(v: Any) -> str:
 
 
 def _ledger_master_items(ledgers: list) -> str:
-    """Build the <TALLYMESSAGE><LEDGER ACTION="Create"> block for a list of ledgers."""
+    """Build the <TALLYMESSAGE><LEDGER ACTION="Create"> block for a list of ledgers.
+
+    Never defaults a missing parent_group to "Indirect Expenses" (doing so
+    overwrites existing bank/party accounts if Tally treats ACTION="Create" as
+    an update) and omits <OPENINGBALANCE> so existing balances are preserved.
+    """
     master_items = []
     for l in ledgers:
-        name = l.ledger_name if hasattr(l, "ledger_name") else l["ledger_name"]
-        group = (l.parent_group if hasattr(l, "parent_group") else l.get("parent_group")) or "Indirect Expenses"
+        name = ((l.ledger_name if hasattr(l, "ledger_name") else l.get("ledger_name")) or "").strip()
+        group = ((l.parent_group if hasattr(l, "parent_group") else l.get("parent_group")) or "").strip()
+        if not name or not group:
+            continue
         master_items.append(
             f"""<TALLYMESSAGE xmlns:UDF="TallyUDF">
         <LEDGER NAME="{_esc(name)}" ACTION="Create">
           <NAME>{_esc(name)}</NAME>
           <PARENT>{_esc(group)}</PARENT>
-          <OPENINGBALANCE>0.00</OPENINGBALANCE>
         </LEDGER>
       </TALLYMESSAGE>"""
         )
@@ -271,11 +282,14 @@ def _voucher_xml(v: Any) -> str:
     for entry in v.entries:
         debit_amt  = entry.debit_paise / 100
         credit_amt = entry.credit_paise / 100
-        amount     = debit_amt if debit_amt > 0 else -credit_amt
+        # Tally XML sign convention: Debit (ISDEEMEDPOSITIVE=Yes) MUST be
+        # negative; Credit (ISDEEMEDPOSITIVE=No) MUST be positive.
+        is_debit   = debit_amt > 0
+        amount     = -debit_amt if is_debit else credit_amt
         entries_xml += f"""
           <ALLLEDGERENTRIES.LIST>
             <LEDGERNAME>{_esc(entry.ledger_name)}</LEDGERNAME>
-            <ISDEEMEDPOSITIVE>{'Yes' if debit_amt > 0 else 'No'}</ISDEEMEDPOSITIVE>
+            <ISDEEMEDPOSITIVE>{'Yes' if is_debit else 'No'}</ISDEEMEDPOSITIVE>
             <AMOUNT>{amount:.2f}</AMOUNT>
           </ALLLEDGERENTRIES.LIST>"""
 

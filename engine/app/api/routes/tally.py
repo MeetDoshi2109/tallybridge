@@ -56,6 +56,32 @@ def _tally_error_hint(errors: list[str]) -> str | None:
     return None
 
 
+def _filter_missing_ledgers(ledgers: list, existing_tally_ledgers: list[dict]) -> list:
+    """Return only ledgers that do not already exist in Tally and have a group.
+
+    Tally treats <LEDGER ACTION="Create"> as create-or-overwrite for masters,
+    so sending an existing ledger (such as a Bank Account) can silently change
+    its parent group in Tally. Only genuinely missing ledgers with an explicit
+    parent_group should ever be sent to create_ledgers().
+    """
+    existing_names = {
+        (item.get("ledger_name") or "").strip().lower()
+        for item in existing_tally_ledgers
+        if (item.get("ledger_name") or "").strip()
+    }
+    missing = []
+    seen: set[str] = set()
+    for l in ledgers:
+        name = (getattr(l, "ledger_name", None) or "").strip()
+        group = (getattr(l, "parent_group", None) or "").strip()
+        key = name.lower()
+        if not name or not group or key in existing_names or key in seen:
+            continue
+        seen.add(key)
+        missing.append(l)
+    return missing
+
+
 def _make_voucher_number(v) -> str:
     """A stable, unique voucher number for a voucher about to be pushed.
 
@@ -193,19 +219,23 @@ async def export_vouchers_xml(body: dict, db: AsyncSession = Depends(get_db)):
     result = await db.execute(stmt.order_by(Voucher.voucher_date.asc()))
     vouchers = result.unique().scalars().all()
 
-    ledgers = None
-    if include_masters and vouchers:
-        used_names = {e.ledger_name for v in vouchers for e in v.entries}
-        l_stmt = select(Ledger).where(Ledger.ledger_name.in_(used_names))
-        if company_id:
-            l_stmt = l_stmt.where(Ledger.company_id == company_id)
-        ledgers = (await db.execute(l_stmt)).scalars().all()
-
     company_name = None
     target_company_id = company_id or (vouchers[0].company_id if vouchers else None)
     if target_company_id:
         company = (await db.execute(select(Company).where(Company.id == target_company_id))).scalar_one_or_none()
         company_name = company.company_name if company else None
+
+    ledgers = None
+    if include_masters and vouchers:
+        used_names = {e.ledger_name for v in vouchers for e in v.entries}
+        l_stmt = select(Ledger).where(
+            Ledger.ledger_name.in_(used_names),
+            Ledger.parent_group.isnot(None),
+            Ledger.parent_group != "",
+        )
+        if target_company_id:
+            l_stmt = l_stmt.where(Ledger.company_id == target_company_id)
+        ledgers = (await db.execute(l_stmt)).scalars().all()
 
     if tally_version == "ERP9":
         from app.integrations.tally.erp9 import templates
@@ -283,22 +313,39 @@ async def import_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
     results: list[dict] = []
 
     if not dry_run and vouchers:
-        # Collect the ledgers referenced by the batch so any missing ledger
-        # masters can be created in Tally before the vouchers are pushed.
+        # Collect the ledgers referenced by the batch so any genuinely missing
+        # ledger masters can be created in Tally before the vouchers are pushed.
+        # IMPORTANT: never send ACTION="Create" for ledgers that already exist
+        # in Tally — Tally treats it as an overwrite and can change an existing
+        # bank account's group (e.g. to Indirect Expenses).
         used_names = {e.ledger_name for v in vouchers for e in v.entries}
         ledgers = []
         if used_names:
-            ledgers = (await db.execute(select(Ledger).where(Ledger.ledger_name.in_(used_names)))).scalars().all()
+            l_stmt = select(Ledger).where(Ledger.ledger_name.in_(used_names))
+            if target_company_id:
+                l_stmt = l_stmt.where(Ledger.company_id == target_company_id)
+            ledgers = (await db.execute(l_stmt)).scalars().all()
 
-        # Create any missing masters once, in their own request, so their
-        # CREATED counts never contaminate an individual voucher's result.
-        if ledgers:
+        if ledgers and company_name:
             try:
-                await adapter.create_ledgers(ledgers, company_name=company_name)
+                existing_tally_ledgers = await adapter.get_ledgers(company_name)
             except Exception:
-                # Non-fatal: if a ledger is genuinely missing, the voucher that
-                # needs it will report the problem below.
-                pass
+                existing_tally_ledgers = []
+            # Only create masters when Tally returned its existing ledger list;
+            # if the lookup failed or came back empty, skip master creation so
+            # we never overwrite existing Tally ledger groups.
+            missing_ledgers = (
+                _filter_missing_ledgers(ledgers, existing_tally_ledgers)
+                if existing_tally_ledgers
+                else []
+            )
+            if missing_ledgers:
+                try:
+                    await adapter.create_ledgers(missing_ledgers, company_name=company_name)
+                except Exception:
+                    # Non-fatal: if a ledger is genuinely missing, the voucher
+                    # that needs it will report the problem below.
+                    pass
 
         # Push one voucher at a time so each voucher's status reflects its own
         # Tally result. Pushing the whole batch at once only yields aggregate

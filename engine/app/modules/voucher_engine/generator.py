@@ -65,14 +65,20 @@ class VoucherGenerator:
 
         entry_dr = VoucherEntry(
             voucher_id   = voucher.id,
-            ledger_id    = await self._get_or_create_ledger_id(debit_ledger, company_id, db),
+            ledger_id    = await self._get_or_create_ledger_id(
+                debit_ledger, company_id, db,
+                default_group=None if tx.debit_paise > 0 else "Bank Accounts",
+            ),
             ledger_name  = debit_ledger,
             debit_paise  = amount_paise,
             credit_paise = 0,
         )
         entry_cr = VoucherEntry(
             voucher_id   = voucher.id,
-            ledger_id    = await self._get_or_create_ledger_id(credit_ledger, company_id, db),
+            ledger_id    = await self._get_or_create_ledger_id(
+                credit_ledger, company_id, db,
+                default_group="Bank Accounts" if tx.debit_paise > 0 else None,
+            ),
             ledger_name  = credit_ledger,
             debit_paise  = 0,
             credit_paise = amount_paise,
@@ -132,9 +138,18 @@ class VoucherGenerator:
         return ledger.ledger_name if ledger else None
 
     async def _get_or_create_ledger_id(
-        self, ledger_name: str, company_id: str, db: AsyncSession
+        self,
+        ledger_name: str,
+        company_id: str,
+        db: AsyncSession,
+        default_group: str | None = None,
     ) -> str:
         # Route through the shared helper: returns one row even if the company
-        # historically held duplicates, and never inserts a second row for a name.
-        ledger = await get_or_create_ledger(db, company_id, ledger_name)
+        # historically held duplicates, and never overwrites an existing
+        # ledger's parent_group (e.g. Bank OD Account stays Bank OD Account).
+        from app.database.ledger_utils import find_ledger_by_name
+        existing = await find_ledger_by_name(db, company_id, ledger_name)
+        if existing is not None:
+            return existing.id
+        ledger = await get_or_create_ledger(db, company_id, ledger_name, parent_group=default_group)
         return ledger.id

@@ -82,7 +82,7 @@ class TallyPrimeJSONAdapter(TallyAdapter):
                 {
                     "ledgername":       e.ledger_name,
                     "isdeemedpositive": e.debit_paise > 0,
-                    "amount":           (e.debit_paise - e.credit_paise) / 100,
+                    "amount":           (e.credit_paise - e.debit_paise) / 100,
                 }
                 for e in v.entries
             ],

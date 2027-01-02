@@ -184,11 +184,14 @@ def _voucher_xml(v: Any) -> str:
     for entry in v.entries:
         debit_amt  = entry.debit_paise / 100
         credit_amt = entry.credit_paise / 100
-        amount     = debit_amt if debit_amt > 0 else -credit_amt
+        # Tally.ERP 9 XML sign convention: Debit (ISDEEMEDPOSITIVE=Yes) MUST be
+        # negative; Credit (ISDEEMEDPOSITIVE=No) MUST be positive.
+        is_debit   = debit_amt > 0
+        amount     = -debit_amt if is_debit else credit_amt
         entries_xml += f"""
         <ALLLEDGERENTRIES.LIST>
           <LEDGERNAME>{_esc(entry.ledger_name)}</LEDGERNAME>
-          <ISDEEMEDPOSITIVE>{'Yes' if debit_amt > 0 else 'No'}</ISDEEMEDPOSITIVE>
+          <ISDEEMEDPOSITIVE>{'Yes' if is_debit else 'No'}</ISDEEMEDPOSITIVE>
           <AMOUNT>{amount:.2f}</AMOUNT>
         </ALLLEDGERENTRIES.LIST>"""
 
