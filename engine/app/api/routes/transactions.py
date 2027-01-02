@@ -54,7 +54,11 @@ def _tx_dict(t: Transaction, bank_map: dict | None = None) -> dict:
         "transaction_date":  t.transaction_date,
         "value_date":        t.value_date,
         "narration":         t.narration,
-        "narration_cleaned": t.narration_cleaned or parsed.cleaned,
+        # Always surface the label the current parser produces. A stored value
+        # from an older import could show a truncated creditor name or a stale
+        # group key, so recomputing here keeps the transactions view and the
+        # "Group by Party" summary in step with the algorithm on every read.
+        "narration_cleaned": parsed.cleaned,
         "payment_mode":      parsed.payment_mode,
         "voucher_type":      detect_voucher_type(t),
         "reference_number":  t.reference_number,

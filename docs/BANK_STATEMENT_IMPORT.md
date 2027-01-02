@@ -238,7 +238,11 @@ view (`GET /transactions/party-summary`), so it distinguishes rows as:
 
 `parse_narration()` now accepts the bank `reference_number`; it is threaded
 through from the import worker (`workers/document_worker.py`) and the read paths
-(`api/routes/transactions.py`: `_tx_dict`, `auto_classify`).
+(`api/routes/transactions.py`: `_tx_dict`, `auto_classify`). `_tx_dict`
+recomputes the label on every read, so transactions imported before this change
+are shown with their corrected narration and grouped correctly without needing a
+re-import (`auto_classify` remains the way to refresh the stored column used by
+voucher generation).
 
 **Verification evidence.** Against the live database (3,726 transactions),
 comparing the old stored labels with the new output:
