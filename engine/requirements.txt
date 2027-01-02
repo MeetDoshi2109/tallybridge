@@ -23,6 +23,11 @@ httpx>=0.27.0
 # Document parsing
 pdfplumber==0.10.3
 PyPDF2==3.0.1
+# PyPDF2 decrypts AES-encrypted PDFs (V4/R4, AESV2 — used by many bank
+# statements) only through PyCryptodome. Without it, decrypt() accepts the
+# password but reading the pages raises DependencyError, which surfaces to the
+# user as a misleading "file appears to be damaged or incomplete" error.
+pycryptodome>=3.20.0
 pandas>=2.2.0
 # pandas' Excel reader requires openpyxl>=3.1.5; with 3.1.2 every read_excel()
 # call raises and Excel imports silently yield zero transactions.
