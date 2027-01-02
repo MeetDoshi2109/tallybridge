@@ -319,6 +319,7 @@ async def auto_classify_transactions(body: dict | None = None, db: AsyncSession 
                 debit_paise=tx.debit_paise or 0,
                 credit_paise=tx.credit_paise or 0,
                 custom_rules=custom_rules,
+                cleaned=parsed.cleaned,
             )
             tx.suggested_ledger = ledger
             tx.confidence_score = conf

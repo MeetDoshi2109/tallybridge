@@ -160,6 +160,7 @@ async def _run(job_id: str, opts: dict, db: AsyncSession) -> None:
             debit_paise=normalised["debit_paise"],
             credit_paise=normalised["credit_paise"],
             custom_rules=custom_rules,
+            cleaned=parsed.cleaned,
         )
         normalised["suggested_ledger"] = ledger
         normalised["confidence_score"] = confidence

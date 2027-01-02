@@ -145,14 +145,26 @@ class NarrationClassifier:
         debit_paise: int = 0,
         credit_paise: int = 0,
         custom_rules: list[tuple[str, str, int]] | None = None,
+        cleaned: str | None = None,
     ) -> tuple[str | None, int]:
         """
         Returns (ledger_name, confidence).
         Checks custom user rules first, then specific keyword rules,
         then smart direction-aware defaults.
+
+        ``cleaned`` is the simplified narration produced by ``parse_narration``.
+        Rules must be matched against it as well as the raw bank narration,
+        because user rules are saved from that simplified label (see the review
+        UI).  Otherwise a bank whose raw narration is a machine code (HDFC:
+        "NEFTDR-IDIB000A008-TREASURERANDSECRET …") never matches a rule saved as
+        "NEFTDR TREASURERANDSECRET" and every row falls through to the generic
+        Bank Payments / Bank Receipts default — while SBI, whose raw narration
+        embeds the party name, matches normally.
         """
         text = narration or ""
-        upper = text.upper()
+        clean = cleaned or ""
+        search_text = f"{text} {clean}"
+        upper = search_text.upper()
         is_credit = credit_paise > 0 and debit_paise == 0
 
         # 1. User-defined mapping rules (highest priority)
@@ -163,7 +175,7 @@ class NarrationClassifier:
 
         # 2. Specific Indian accounting keyword rules
         for pattern, ledger, confidence in KEYWORD_RULES:
-            if pattern.search(text):
+            if pattern.search(search_text):
                 # For payment aggregator debits, treat as UPI/Party payment rather than sales settlement
                 if ledger == "Paytm / UPI Settlement" and not is_credit:
                     return "Party / Personal Payments", 75
