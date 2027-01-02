@@ -194,6 +194,23 @@ KNOWN_COLUMN_LABELS_NORM = frozenset(
 )
 
 
+def generic_column_aliases(*canonical_names: str) -> dict[str, list[str]]:
+    """Return the raw GENERIC header labels grouped by canonical column name.
+
+    The tabular parsers (Excel/PDF) each need to recognise bank headers while
+    locating the real header row. Rather than keep their own narrower copies of
+    the synonym list — which drift and silently drop any bank whose wording
+    isn't in *that* copy — they merge these in. The generic map therefore stays
+    the single source of truth: a synonym learned here is honoured everywhere.
+    """
+    wanted = set(canonical_names)
+    grouped: dict[str, list[str]] = {name: [] for name in canonical_names}
+    for raw, canonical in COLUMN_MAPS["GENERIC"].items():
+        if canonical in wanted:
+            grouped[canonical].append(raw)
+    return grouped
+
+
 def _build_lookup(bank_code: str) -> dict[str, str]:
     """Merge the generic map with a bank's overrides and index every entry both
     by its raw label and by its punctuation-insensitive form, so a header cell

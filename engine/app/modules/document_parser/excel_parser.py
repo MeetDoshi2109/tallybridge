@@ -13,10 +13,20 @@ import pandas as pd
 
 from app.modules.bank_detection.parsers import (
     KNOWN_COLUMN_LABELS_NORM,
+    generic_column_aliases,
     normalise_label,
 )
 
 logger = logging.getLogger(__name__)
+
+# The generic column map (bank_detection.parsers) is the single source of truth
+# for bank header wording; pull its synonyms in so any bank format it knows is
+# also recognised by the Excel layout detector — not just the ones hard-coded
+# below.
+_GENERIC = generic_column_aliases(
+    "transaction_date", "value_date", "narration",
+    "debit_amount", "credit_amount", "balance",
+)
 
 # Canonical column keyword sets — stored in punctuation-insensitive form so a
 # header cell is matched via normalise_label() regardless of how the bank
@@ -29,12 +39,12 @@ DATE_COLUMNS = _canon({
     "date", "txn date", "tran. date", "tran date", "trn date", "txn. date",
     "transaction date", "value date", "value dt", "value dt.", "posting date",
     "post date", "booking date", "date of transaction", "date of txn",
-})
+}) | _canon(_GENERIC["transaction_date"]) | _canon(_GENERIC["value_date"])
 NARRATION_COLUMNS = _canon({
     "narration", "narrative", "description", "particulars",
     "transaction remarks", "transaction details", "transaction description",
     "remarks", "details", "party name",
-})
+}) | _canon(_GENERIC["narration"])
 AMOUNT_COLUMNS = _canon({
     "debit", "credit", "debit amount", "credit amount", "debit amt", "credit amt",
     "withdrawal", "deposit", "withdrawal amt.", "deposit amt.",
@@ -43,7 +53,7 @@ AMOUNT_COLUMNS = _canon({
     "withdrawal amt", "deposit amt", "amount", "dr", "cr",
     "balance", "closing balance", "closing bal", "running balance",
     "available balance", "balance (inr )", "balance amount",
-})
+}) | _canon(_GENERIC["debit_amount"]) | _canon(_GENERIC["credit_amount"]) | _canon(_GENERIC["balance"])
 VOUCHER_COLUMNS = _canon({"voucher type", "vouchertype", "ledger"})
 
 

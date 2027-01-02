@@ -19,6 +19,8 @@ import logging
 import re
 from pathlib import Path
 
+from app.modules.bank_detection.parsers import generic_column_aliases
+
 logger = logging.getLogger(__name__)
 
 # --------------------------------------------------------------------------- columns
@@ -62,6 +64,17 @@ _COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
         "running balance", "available balance", "balance amount",
     ),
 }
+
+# Merge the bank-agnostic synonym map (single source of truth) into the aliases
+# above so a statement from a bank we've never seen still resolves its headers
+# under the ruled-table strategy instead of only through the text heuristic.
+for _canonical, _labels in generic_column_aliases(
+    "transaction_date", "value_date", "narration", "reference_number",
+    "debit_amount", "credit_amount", "balance",
+).items():
+    _COLUMN_ALIASES[_canonical] = tuple(
+        dict.fromkeys((*_COLUMN_ALIASES.get(_canonical, ()), *_labels))
+    )
 
 HEADER_ALIASES: dict[str, str] = {
     alias: canonical
