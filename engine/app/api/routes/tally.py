@@ -46,7 +46,25 @@ def _tally_error_hint(errors: list[str]) -> str | None:
             "Tally reported a missing ledger. Re-run the push — missing ledger masters are now "
             "created automatically — or create the ledger manually in Tally first."
         )
+    if "unnamed object" in joined:
+        return (
+            "Tally can only delete a voucher that has a voucher number, and this one has none. "
+            "Vouchers pushed before numbering was added cannot be removed over XML — delete them "
+            "by hand in Tally (open the voucher, then press Alt+D), or re-push so they are numbered "
+            "and Revert will work. Note: on TallyPrime Edit Log builds Tally refuses all XML deletes."
+        )
     return None
+
+
+def _make_voucher_number(v) -> str:
+    """A stable, unique voucher number for a voucher about to be pushed.
+
+    Tally's XML delete addresses a voucher by name, so an unnamed voucher is
+    refused ("Cannot delete unnamed object: VOUCHER!"). Bank-statement vouchers
+    have no natural number, so derive one from the voucher id: deterministic, so
+    a re-push reuses the same number instead of colliding with it.
+    """
+    return f"TB-{str(v.id).replace('-', '')[:10].upper()}"
 
 
 @router.post("/tally/detect")
@@ -288,6 +306,11 @@ async def import_vouchers(body: dict, db: AsyncSession = Depends(get_db)):
         imported = 0
         failed   = 0
         for v in vouchers:
+            # Name the voucher before pushing so Tally stores a voucher number.
+            # Without one Tally refuses any later XML delete ("Cannot delete
+            # unnamed object: VOUCHER!") and the Revert action can never work.
+            if not v.voucher_number:
+                v.voucher_number = _make_voucher_number(v)
             try:
                 response = await adapter.import_vouchers([v], company_name=company_name)
             except Exception as exc:

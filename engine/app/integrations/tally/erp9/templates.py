@@ -158,13 +158,17 @@ def voucher_delete_xml(vouchers: list, company_name: str | None = None) -> str:
 
 
 def _voucher_delete_item(v: Any) -> str:
+    # Tally deletes a voucher by its NAME (voucher number); a numberless voucher
+    # is refused ("Cannot delete unnamed object"). Emit the number as the
+    # documented TAGNAME/TAGVALUE address and as a <VOUCHERNUMBER> child, and keep
+    # <REMOTEID> as a secondary handle for vouchers imported with one.
     number = getattr(v, "voucher_number", None)
-    number_xml = f"<VOUCHERNUMBER>{_esc(number)}</VOUCHERNUMBER>" if number else ""
-    return f"""<VOUCHER VCHTYPE="{_esc(v.voucher_type)}" ACTION="Delete" OBJVIEW="Accounting Voucher View">
+    tag_attr   = f' TAGNAME="Voucher Number" TAGVALUE="{_esc(number)}"' if number else ""
+    number_xml = f"\n      <VOUCHERNUMBER>{_esc(number)}</VOUCHERNUMBER>" if number else ""
+    return f"""<VOUCHER VCHTYPE="{_esc(v.voucher_type)}" ACTION="Delete" OBJVIEW="Accounting Voucher View"{tag_attr}>
       <DATE>{_tally_date(v.voucher_date)}</DATE>
       <VOUCHERTYPENAME>{_esc(v.voucher_type)}</VOUCHERTYPENAME>
-      <REMOTEID>{_esc(v.id)}</REMOTEID>
-      {number_xml}
+      <REMOTEID>{_esc(v.id)}</REMOTEID>{number_xml}
     </VOUCHER>"""
 
 
@@ -188,10 +192,16 @@ def _voucher_xml(v: Any) -> str:
           <AMOUNT>{amount:.2f}</AMOUNT>
         </ALLLEDGERENTRIES.LIST>"""
 
+    # Send the voucher number so Tally stores a *named* voucher. Tally's XML
+    # delete locates a voucher by name, so an unnamed voucher (documented error
+    # "Cannot delete unnamed object: VOUCHER!") can never be removed by Revert.
+    number = getattr(v, "voucher_number", None)
+    number_xml = f"\n      <VOUCHERNUMBER>{_esc(number)}</VOUCHERNUMBER>" if number else ""
+
     return f"""<VOUCHER VCHTYPE="{_esc(v.voucher_type)}" ACTION="Create" OBJVIEW="Accounting Voucher View">
       <DATE>{_tally_date(v.voucher_date)}</DATE>
       <VOUCHERTYPENAME>{_esc(v.voucher_type)}</VOUCHERTYPENAME>
-      <REMOTEID>{_esc(v.id)}</REMOTEID>
+      <REMOTEID>{_esc(v.id)}</REMOTEID>{number_xml}
       <NARRATION>{_esc(v.narration or '')}</NARRATION>
       {entries_xml}
     </VOUCHER>"""
